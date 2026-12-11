@@ -29,10 +29,13 @@ fun InventoryScreen(
     state: WorkshopState,
     currentUser: StaffAccount,
     viewModel: WorkshopViewModel,
-    initialLowStockOnly: Boolean = false
+    initialLowStockOnly: Boolean = false,
+    initialTabIndex: Int = 0
 ) {
     val isAdmin = currentUser.role == UserRole.ADMIN
-    var selectedTab by remember { mutableIntStateOf(if (isAdmin) 0 else 1) }
+    var selectedTab by remember(initialTabIndex, isAdmin) {
+        mutableIntStateOf(if (isAdmin) initialTabIndex else 1)
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
@@ -43,6 +46,7 @@ fun InventoryScreen(
     var stockActionPart by remember { mutableStateOf<Pair<InventoryPart, StockMovementType>?>(null) }
     var showAddSupplierDialog by remember { mutableStateOf(false) }
     var showMechanicQuickRequest by remember { mutableStateOf(false) }
+    var restockIssueReq by remember { mutableStateOf<PartRequest?>(null) }
 
     val categories = remember(state.inventory) { state.inventory.map { it.category }.distinct().sorted() }
     val filteredInventory = remember(state.inventory, searchQuery, selectedCategory, lowStockOnly) {
@@ -105,7 +109,7 @@ fun InventoryScreen(
             !isAdmin || selectedTab == 1 -> {
                 val visibleReqs = if (currentUser.role == UserRole.MECHANIC) {
                     val myJobIds = state.jobs.filter { it.assignedMechanicId == currentUser.id }.map { it.id }.toSet()
-                    state.partRequests.filter { it.jobId in myJobIds }
+                    state.partRequests.filter { it.jobId in myJobIds || it.requestedByName == currentUser.name }
                 } else {
                     state.partRequests
                 }
@@ -135,12 +139,15 @@ fun InventoryScreen(
                         item { SectionCard { Text("No spare part requests yet.", color = SlateSecondary) } }
                     } else {
                         items(visibleReqs, key = { it.id }) { req ->
+                            val invPart = state.inventory.find { it.id == req.partId }
                             PartRequestItemCard(
                                 req = req,
+                                inventoryPart = invPart,
                                 currentUserRole = currentUser.role,
                                 onApprove = { viewModel.approvePartRequest(req.id) },
                                 onReject = { viewModel.rejectPartRequest(req.id) },
                                 onIssue = { viewModel.issuePartRequest(req.id) },
+                                onRestockAndIssue = { restockIssueReq = req },
                                 onRecordUsed = { qty -> viewModel.recordPartUsage(req.id, qty) },
                                 onReturnUnused = { qty -> viewModel.returnUnusedPart(req.id, qty) }
                             )
@@ -477,73 +484,49 @@ fun InventoryScreen(
     }
 
     if (showMechanicQuickRequest) {
-        val myActiveJobs = state.jobs.filter {
-            it.assignedMechanicId == currentUser.id && it.status != JobStatus.DELIVERED && it.status != JobStatus.CANCELLED
+        val activeJobs = state.jobs.filter {
+            it.status != JobStatus.DELIVERED && it.status != JobStatus.CANCELLED
         }
-        var selectedJobId by remember { mutableStateOf(myActiveJobs.firstOrNull()?.id.orEmpty()) }
-        var selectedPartId by remember { mutableStateOf(state.inventory.firstOrNull()?.id.orEmpty()) }
-        var qtyText by remember { mutableStateOf("1") }
-        var notes by remember { mutableStateOf("") }
+        val assignedJobs = activeJobs.filter { it.assignedMechanicId == currentUser.id }
+        val selectableJobs = (if (assignedJobs.isNotEmpty()) assignedJobs else activeJobs).map { j ->
+            val veh = viewModel.getVehicle(j.vehicleId)
+            j.id to "${j.id} • ${veh?.model ?: "Vehicle"} (${veh?.registrationNumber ?: ""})"
+        }
+        RequestPartDialog(
+            inventory = state.inventory,
+            selectableJobs = selectableJobs,
+            onDismiss = { showMechanicQuickRequest = false },
+            onSubmitInventory = { jobId, partId, qty, notes ->
+                if (!jobId.isNullOrBlank()) {
+                    viewModel.requestPartForJob(jobId, partId, qty, notes)
+                    showMechanicQuickRequest = false
+                }
+            },
+            onSubmitCustom = { jobId, partName, partCode, qty, sellingPrice, notes ->
+                if (!jobId.isNullOrBlank()) {
+                    viewModel.requestCustomPartForJob(jobId, partName, partCode, qty, sellingPrice, 0.0, notes)
+                    showMechanicQuickRequest = false
+                }
+            }
+        )
+    }
 
-        AlertDialog(
-            onDismissRequest = { showMechanicQuickRequest = false },
-            containerColor = PureWhite,
-            title = { Text("Request Part for Job", color = DeepNavy) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (myActiveJobs.isEmpty()) {
-                        Text("No active assigned jobs available.", color = SlateSecondary)
-                    } else {
-                        Text("Select Assigned Job", style = MaterialTheme.typography.labelMedium, color = SlateSecondary)
-                        myActiveJobs.forEach { j ->
-                            val veh = viewModel.getVehicle(j.vehicleId)
-                            Surface(
-                                color = if (selectedJobId == j.id) MutedBlueSoft else SubtleSurface,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, if (selectedJobId == j.id) DeepNavy else BorderHairline),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedJobId = j.id }
-                            ) {
-                                Text("${j.id} • ${veh?.model ?: ""}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
-                            }
-                        }
-                        Text("Select Part", style = MaterialTheme.typography.labelMedium, color = SlateSecondary)
-                        state.inventory.take(6).forEach { part ->
-                            Surface(
-                                color = if (selectedPartId == part.id) MutedBlueSoft else SubtleSurface,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, if (selectedPartId == part.id) DeepNavy else BorderHairline),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedPartId = part.id }
-                            ) {
-                                Text("${part.name} (Stock: ${part.availableStock})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
-                            }
-                        }
-                        OutlinedTextField(value = qtyText, onValueChange = { qtyText = it }, label = { Text("Quantity") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            },
-            confirmButton = {
-                if (myActiveJobs.isNotEmpty()) {
-                    Button(
-                        onClick = {
-                            val qty = qtyText.toIntOrNull() ?: 1
-                            if (selectedJobId.isNotBlank() && selectedPartId.isNotBlank()) {
-                                viewModel.requestPartForJob(selectedJobId, selectedPartId, qty, notes)
-                                showMechanicQuickRequest = false
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = DeepNavy)
-                    ) { Text("Submit Request") }
-                }
-            },
-            dismissButton = { TextButton(onClick = { showMechanicQuickRequest = false }) { Text("Cancel") } }
+    restockIssueReq?.let { req ->
+        val invPart = state.inventory.find { it.id == req.partId }
+        RestockAndIssuePartDialog(
+            req = req,
+            inventoryPart = invPart,
+            onDismiss = { restockIssueReq = null },
+            onConfirm = { purchaseQty, purchasePrice, sellingPrice, addToInventory ->
+                viewModel.restockAndIssuePartRequest(
+                    requestId = req.id,
+                    purchaseQty = purchaseQty,
+                    unitPurchasePrice = purchasePrice,
+                    unitSellingPrice = sellingPrice,
+                    addToInventory = addToInventory
+                )
+                restockIssueReq = null
+            }
         )
     }
 }

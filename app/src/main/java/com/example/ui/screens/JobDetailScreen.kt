@@ -72,6 +72,7 @@ fun JobDetailScreen(
     var showToleranceDialog by remember { mutableStateOf(false) }
     var showDecisionDialog by remember { mutableStateOf(false) }
     var showRequestPartDialog by remember { mutableStateOf(false) }
+    var restockIssueReq by remember { mutableStateOf<PartRequest?>(null) }
     var showGenerateInvoiceDialog by remember { mutableStateOf(false) }
     var showPaymentDialog by remember { mutableStateOf(false) }
     var showCancelDialog by remember { mutableStateOf(false) }
@@ -228,18 +229,118 @@ fun JobDetailScreen(
                                                     Text(if (job.estimates.isEmpty()) "Estimate" else "Revise Est.")
                                                 }
                                             }
-                                            if (job.status == JobStatus.REPAIR_COMPLETED && !job.adminApprovedCompletion) {
+                                            if (job.latestEstimate != null && !job.hasCustomerApproval) {
+                                                Button(
+                                                    onClick = { showDecisionDialog = true },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = DeepNavy),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(48.dp)
+                                                        .testTag("admin_record_approval_btn")
+                                                ) {
+                                                    Icon(Icons.Default.ThumbUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text("Record Customer Approval / Rejection")
+                                                }
+                                            }
+                                            if (job.hasCustomerApproval &&
+                                                job.status !in setOf(
+                                                    JobStatus.READY_FOR_DELIVERY,
+                                                    JobStatus.DELIVERED,
+                                                    JobStatus.CANCELLED
+                                                )
+                                            ) {
+                                                val hasBefore = job.photos.any { it.category == PhotoCategory.REPAIR_BEFORE }
+                                                val hasAfter = job.photos.any { it.category == PhotoCategory.REPAIR_AFTER }
+                                                val photosOk = !job.requireBeforeAfterPhotos || (hasBefore && hasAfter)
+
+                                                // Stage shortcuts for Admin
+                                                if (job.status != JobStatus.REPAIR_COMPLETED) {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        if (job.status != JobStatus.REPAIR_IN_PROGRESS) {
+                                                            OutlinedButton(
+                                                                onClick = { viewModel.updateJobStatus(job.id, JobStatus.REPAIR_IN_PROGRESS) },
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                modifier = Modifier.weight(1f)
+                                                            ) { Text("Start Repair") }
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = { showRequestPartDialog = true },
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .testTag("admin_overview_request_part_btn")
+                                                        ) { Text("Request Part") }
+                                                    }
+                                                }
+
+                                                // QC Readiness Checklist Banner
+                                                Surface(
+                                                    color = if (job.status == JobStatus.REPAIR_COMPLETED) SoftGreenBg else SubtleSurface,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (job.status == JobStatus.REPAIR_COMPLETED) SoftGreen.copy(alpha = 0.4f) else BorderHairline
+                                                    ),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Text(
+                                                            if (job.status == JobStatus.REPAIR_COMPLETED) {
+                                                                "Mechanic Submitted Completion — Ready for Admin QC"
+                                                            } else {
+                                                                "Admin QC Completion Checklist"
+                                                            },
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            color = if (job.status == JobStatus.REPAIR_COMPLETED) SoftGreen else DeepNavy
+                                                        )
+                                                        Text(
+                                                            "• Customer Estimate Approved: Yes",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = SoftGreen
+                                                        )
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = if (!job.requireBeforeAfterPhotos) {
+                                                                    "• Before/After Photos: Optional"
+                                                                } else if (photosOk) {
+                                                                    "• Before/After Photos: Uploaded"
+                                                                } else {
+                                                                    "• Before/After Photos: Missing"
+                                                                },
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = if (photosOk) SoftGreen else SoftAmber
+                                                            )
+                                                            if (!photosOk) {
+                                                                TextButton(
+                                                                    onClick = { selectedTab = 1 },
+                                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                                                ) { Text("Open Photos", style = MaterialTheme.typography.labelMedium) }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
                                                 Button(
                                                     onClick = { viewModel.approveRepairCompletion(job.id) },
                                                     colors = ButtonDefaults.buttonColors(containerColor = SoftGreen),
                                                     shape = RoundedCornerShape(10.dp),
                                                     modifier = Modifier
                                                         .fillMaxWidth()
+                                                        .height(48.dp)
                                                         .testTag("admin_approve_completion_btn")
                                                 ) {
                                                     Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
                                                     Spacer(Modifier.width(8.dp))
-                                                    Text("Approve Repair Completion → Ready for Delivery")
+                                                    Text("Approve Completion → Ready for Delivery")
                                                 }
                                             }
                                             if (job.status == JobStatus.READY_FOR_DELIVERY) {
@@ -723,12 +824,15 @@ fun JobDetailScreen(
                         item { SectionCard { Text("No spare parts requested for this job yet.", color = SlateSecondary) } }
                     } else {
                         items(partRequests, key = { it.id }) { req ->
+                            val invPart = state.inventory.find { it.id == req.partId }
                             PartRequestItemCard(
                                 req = req,
+                                inventoryPart = invPart,
                                 currentUserRole = currentUser.role,
                                 onApprove = { viewModel.approvePartRequest(req.id) },
                                 onReject = { viewModel.rejectPartRequest(req.id) },
                                 onIssue = { viewModel.issuePartRequest(req.id) },
+                                onRestockAndIssue = { restockIssueReq = req },
                                 onRecordUsed = { qty -> viewModel.recordPartUsage(req.id, qty) },
                                 onReturnUnused = { qty -> viewModel.returnUnusedPart(req.id, qty) }
                             )
@@ -964,10 +1068,34 @@ fun JobDetailScreen(
     if (showRequestPartDialog) {
         RequestPartDialog(
             inventory = state.inventory,
+            selectableJobs = null,
             onDismiss = { showRequestPartDialog = false },
-            onSubmit = { partId, qty, notes ->
+            onSubmitInventory = { _, partId, qty, notes ->
                 viewModel.requestPartForJob(job.id, partId, qty, notes)
                 showRequestPartDialog = false
+            },
+            onSubmitCustom = { _, partName, partCode, qty, sellingPrice, notes ->
+                viewModel.requestCustomPartForJob(job.id, partName, partCode, qty, sellingPrice, 0.0, notes)
+                showRequestPartDialog = false
+            }
+        )
+    }
+
+    restockIssueReq?.let { req ->
+        val invPart = state.inventory.find { it.id == req.partId }
+        RestockAndIssuePartDialog(
+            req = req,
+            inventoryPart = invPart,
+            onDismiss = { restockIssueReq = null },
+            onConfirm = { purchaseQty, purchasePrice, sellingPrice, addToInventory ->
+                viewModel.restockAndIssuePartRequest(
+                    requestId = req.id,
+                    purchaseQty = purchaseQty,
+                    unitPurchasePrice = purchasePrice,
+                    unitSellingPrice = sellingPrice,
+                    addToInventory = addToInventory
+                )
+                restockIssueReq = null
             }
         )
     }
@@ -1066,165 +1194,4 @@ private fun InfoPair(label: String, value: String) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = SlateSecondary, modifier = Modifier.weight(0.4f))
         Text(value, style = MaterialTheme.typography.bodySmall, color = CharcoalText, fontWeight = FontWeight.Medium, modifier = Modifier.weight(0.6f))
     }
-}
-
-@Composable
-fun PartRequestItemCard(
-    req: PartRequest,
-    currentUserRole: UserRole,
-    onApprove: () -> Unit,
-    onReject: () -> Unit,
-    onIssue: () -> Unit,
-    onRecordUsed: (Int) -> Unit,
-    onReturnUnused: (Int) -> Unit
-) {
-    val (fg, bg) = when (req.status) {
-        PartRequestStatus.REQUESTED -> SoftAmber to SoftAmberBg
-        PartRequestStatus.APPROVED -> MutedSteelBlue to MutedBlueSoft
-        PartRequestStatus.ISSUED -> SoftGreen to SoftGreenBg
-        PartRequestStatus.REJECTED -> SoftRed to SoftRedBg
-    }
-
-    SectionCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(req.partName, style = MaterialTheme.typography.titleMedium, color = CharcoalText)
-                Text("${req.partCode} • Job: ${req.jobId}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = MutedSteelBlue)
-            }
-            StatusPill(req.status.label, fg, bg)
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "Requested: ${req.quantityRequested} • Issued: ${req.quantityIssued} • Used: ${req.quantityUsed} • Returned: ${req.quantityReturned}",
-            style = MaterialTheme.typography.bodySmall,
-            color = SlateSecondary
-        )
-        Text(
-            "Selling Price: ${WorkshopCalculations.formatInr(req.unitSellingPrice)} • By ${req.requestedByName}",
-            style = MaterialTheme.typography.bodySmall,
-            color = SlateSecondary
-        )
-        if (req.notes.isNotBlank()) {
-            Text("Note: ${req.notes}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
-        }
-
-        // Admin Controls: Approve / Reject / Issue (Stock deducted ONLY on Issue!)
-        if (currentUserRole == UserRole.ADMIN && (req.status == PartRequestStatus.REQUESTED || req.status == PartRequestStatus.APPROVED)) {
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (req.status == PartRequestStatus.REQUESTED) {
-                    OutlinedButton(onClick = onApprove, modifier = Modifier.weight(1f)) { Text("Approve") }
-                }
-                Button(
-                    onClick = onIssue,
-                    colors = ButtonDefaults.buttonColors(containerColor = DeepNavy),
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .testTag("issue_part_btn_${req.id}")
-                ) { Text("Issue Part") }
-                OutlinedButton(
-                    onClick = onReject,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SoftRed)
-                ) { Text("Reject") }
-            }
-        }
-
-        // Mechanic Controls: Record Usage & Return Unused Parts
-        if ((currentUserRole == UserRole.MECHANIC || currentUserRole == UserRole.ADMIN) && req.status == PartRequestStatus.ISSUED) {
-            val maxUsable = req.quantityIssued - req.quantityReturned
-            val returnable = req.unusedReturnableQuantity
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (req.quantityUsed < maxUsable) {
-                    OutlinedButton(
-                        onClick = { onRecordUsed(maxUsable) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Mark All Used ($maxUsable)") }
-                }
-                if (returnable > 0) {
-                    OutlinedButton(
-                        onClick = { onReturnUnused(returnable) },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SoftAmber),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("return_unused_btn_${req.id}")
-                    ) { Text("Return Unused ($returnable)") }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun RequestPartDialog(
-    inventory: List<InventoryPart>,
-    onDismiss: () -> Unit,
-    onSubmit: (partId: String, qty: Int, notes: String) -> Unit
-) {
-    var selectedPartId by remember { mutableStateOf(inventory.firstOrNull()?.id.orEmpty()) }
-    var qtyText by remember { mutableStateOf("1") }
-    var notes by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = PureWhite,
-        title = { Text("Request Spare Part", color = DeepNavy) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Stock will not be deducted until Admin approves and issues the part.", style = MaterialTheme.typography.bodySmall, color = SlateSecondary)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    inventory.take(6).forEach { part ->
-                        val chosen = part.id == selectedPartId
-                        Surface(
-                            color = if (chosen) MutedBlueSoft else SubtleSurface,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (chosen) DeepNavy else BorderHairline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedPartId = part.id }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(part.name, style = MaterialTheme.typography.titleSmall, color = CharcoalText)
-                                    Text("Stock: ${part.availableStock} • Sell: ${WorkshopCalculations.formatInr(part.sellingPrice)}", style = MaterialTheme.typography.bodySmall, color = SlateSecondary)
-                                }
-                                RadioButton(selected = chosen, onClick = { selectedPartId = part.id })
-                            }
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = qtyText,
-                    onValueChange = { qtyText = it },
-                    label = { Text("Quantity") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Mechanic Notes") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val qty = qtyText.toIntOrNull() ?: 1
-                    if (selectedPartId.isNotBlank() && qty > 0) onSubmit(selectedPartId, qty, notes)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = DeepNavy)
-            ) { Text("Submit Request") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
 }

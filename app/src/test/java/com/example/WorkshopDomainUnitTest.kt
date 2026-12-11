@@ -135,4 +135,197 @@ class WorkshopDomainUnitTest {
         assertEquals(initial.jobs.size, restored!!.jobs.size)
         assertEquals(initial.inventory.size, restored.inventory.size)
     }
+
+    private fun stateWithApprovedJob(status: JobStatus = JobStatus.REPAIR_IN_PROGRESS, approved: Boolean = true): WorkshopState {
+        val base = WorkshopSeedData.createInitialState()
+        val estimate = EstimateRevision(
+            id = "EST-1",
+            versionNumber = 1,
+            labourItems = listOf(LabourItem("L1", "Brake Service", 1.0, 1500.0, true)),
+            partItems = emptyList(),
+            additionalCharges = 0.0,
+            additionalChargesTaxable = true,
+            gstEnabled = true,
+            gstType = GstType.CGST_SGST,
+            gstPercent = 18.0,
+            taxableAmount = 1500.0,
+            cgstAmount = 135.0,
+            sgstAmount = 135.0,
+            igstAmount = 0.0,
+            totalAmount = 1770.0,
+            approvalStatus = if (approved) ApprovalStatus.APPROVED else ApprovalStatus.PENDING,
+            approvedAmount = if (approved) 1770.0 else null,
+            createdByName = "Rajesh Sharma",
+            createdAt = 1000L
+        )
+        val job = Job(
+            id = "JOB-1001",
+            customerId = "CUS-1",
+            vehicleId = "VEH-1",
+            createdAt = 1000L,
+            status = status,
+            estimates = listOf(estimate)
+        )
+        return base.copy(jobs = listOf(job))
+    }
+
+    @Test
+    fun customPartRequestWorksWithEmptyInventoryAndAdminCanAddAndIssue() {
+        val state = stateWithApprovedJob(status = JobStatus.WAITING_FOR_PARTS, approved = true)
+        assertTrue(state.inventory.isEmpty())
+
+        val reqRes = WorkshopWorkflowEngine.requestCustomPart(
+            state = state,
+            jobId = "JOB-1001",
+            partName = "Front Brake Pad Set",
+            partCode = "BP-01",
+            quantity = 2,
+            unitSellingPrice = 1200.0,
+            unitPurchasePrice = 850.0,
+            notes = "Urgent for front wheel",
+            actorName = "Suresh Kumar",
+            now = 2000L
+        )
+        assertTrue(reqRes is WorkflowTransitionResult.Success)
+        val afterReq = (reqRes as WorkflowTransitionResult.Success).newState
+        assertEquals(1, afterReq.partRequests.size)
+        val req = afterReq.partRequests.first()
+        assertTrue(req.isCustomPart)
+        assertEquals(PartRequestStatus.REQUESTED, req.status)
+
+        // Admin approves only first -> mechanic notified, timeline updated
+        val approveRes = WorkshopWorkflowEngine.approvePartRequest(
+            state = afterReq,
+            requestId = req.id,
+            actorRole = UserRole.ADMIN,
+            actorName = "Rajesh Sharma",
+            now = 3000L
+        )
+        assertTrue(approveRes is WorkflowTransitionResult.Success)
+        val afterApprove = (approveRes as WorkflowTransitionResult.Success).newState
+        assertEquals(PartRequestStatus.APPROVED, afterApprove.partRequests.first().status)
+        assertTrue(afterApprove.notifications.any { it.targetRole == UserRole.MECHANIC && it.title == "Spare Part Approved" })
+
+        // Admin adds custom part to inventory with 4 units and issues 2 units
+        val issueRes = WorkshopWorkflowEngine.restockAndIssuePartRequest(
+            state = afterApprove,
+            requestId = req.id,
+            purchaseQty = 4,
+            unitPurchasePrice = 800.0,
+            unitSellingPrice = 1250.0,
+            addToInventory = true,
+            actorRole = UserRole.ADMIN,
+            actorName = "Rajesh Sharma",
+            now = 4000L
+        )
+        assertTrue(issueRes is WorkflowTransitionResult.Success)
+        val afterIssue = (issueRes as WorkflowTransitionResult.Success).newState
+        assertEquals(PartRequestStatus.ISSUED, afterIssue.partRequests.first().status)
+        assertEquals(2, afterIssue.partRequests.first().quantityIssued)
+        assertEquals(1, afterIssue.inventory.size)
+        assertEquals(2, afterIssue.inventory.first().availableStock)
+        assertEquals(JobStatus.REPAIR_IN_PROGRESS, afterIssue.jobs.first().status)
+    }
+
+    @Test
+    fun inventoryPartStockDeductsOnlyOnIssueAndRestockHandlesOutOfStock() {
+        val part = InventoryPart(
+            id = "PRT-1",
+            name = "Engine Oil 5W-30",
+            code = "EO-5W30",
+            category = "Oils",
+            purchasePrice = 1400.0,
+            sellingPrice = 1900.0,
+            availableStock = 1,
+            minStockLevel = 2,
+            supplierId = "",
+            supplierName = "Direct"
+        )
+        val state = stateWithApprovedJob().copy(inventory = listOf(part))
+
+        val reqRes = WorkshopWorkflowEngine.requestInventoryPart(
+            state = state,
+            jobId = "JOB-1001",
+            partId = "PRT-1",
+            quantity = 3,
+            notes = "Full flush",
+            actorName = "Suresh Kumar",
+            now = 2000L
+        )
+        val afterReq = (reqRes as WorkflowTransitionResult.Success).newState
+        assertEquals(1, afterReq.inventory.first().availableStock) // unchanged on request
+
+        val reqId = afterReq.partRequests.first().id
+        val directIssue = WorkshopWorkflowEngine.issuePartRequest(
+            state = afterReq,
+            requestId = reqId,
+            actorRole = UserRole.ADMIN,
+            actorName = "Rajesh Sharma",
+            now = 3000L
+        )
+        assertTrue(directIssue is WorkflowTransitionResult.Blocked) // only 1 in stock, 3 needed
+
+        // Restock +4 (total 5) and issue 3 -> 2 remaining
+        val restockIssue = WorkshopWorkflowEngine.restockAndIssuePartRequest(
+            state = afterReq,
+            requestId = reqId,
+            purchaseQty = 4,
+            unitPurchasePrice = 1400.0,
+            unitSellingPrice = 1900.0,
+            addToInventory = false,
+            actorRole = UserRole.ADMIN,
+            actorName = "Rajesh Sharma",
+            now = 4000L
+        )
+        assertTrue(restockIssue is WorkflowTransitionResult.Success)
+        val afterIssue = (restockIssue as WorkflowTransitionResult.Success).newState
+        assertEquals(2, afterIssue.inventory.first().availableStock)
+        assertEquals(PartRequestStatus.ISSUED, afterIssue.partRequests.first().status)
+
+        // Return 1 unused -> stock goes back to 3, net consumed = 2
+        val returnRes = WorkshopWorkflowEngine.returnUnusedPart(
+            state = afterIssue,
+            requestId = reqId,
+            returnQuantity = 1,
+            actorName = "Suresh Kumar",
+            now = 5000L
+        )
+        val afterReturn = (returnRes as WorkflowTransitionResult.Success).newState
+        assertEquals(3, afterReturn.inventory.first().availableStock)
+        assertEquals(2, afterReturn.partRequests.first().netConsumedQuantity)
+    }
+
+    @Test
+    fun adminRepairCompletionApprovalEnforcesRoleAndCustomerApproval() {
+        val unapprovedState = stateWithApprovedJob(status = JobStatus.WAITING_FOR_APPROVAL, approved = false)
+        val blockedUnapproved = WorkshopWorkflowEngine.approveRepairCompletion(
+            state = unapprovedState,
+            jobId = "JOB-1001",
+            actorRole = UserRole.ADMIN,
+            actorName = "Rajesh Sharma"
+        )
+        assertTrue(blockedUnapproved is WorkflowTransitionResult.Blocked)
+
+        val approvedState = stateWithApprovedJob(status = JobStatus.REPAIR_IN_PROGRESS, approved = true)
+        val blockedNonAdmin = WorkshopWorkflowEngine.approveRepairCompletion(
+            state = approvedState,
+            jobId = "JOB-1001",
+            actorRole = UserRole.MECHANIC,
+            actorName = "Suresh Kumar"
+        )
+        assertTrue(blockedNonAdmin is WorkflowTransitionResult.Blocked)
+
+        val ok = WorkshopWorkflowEngine.approveRepairCompletion(
+            state = approvedState,
+            jobId = "JOB-1001",
+            actorRole = UserRole.ADMIN,
+            actorName = "Rajesh Sharma",
+            now = 6000L
+        )
+        assertTrue(ok is WorkflowTransitionResult.Success)
+        val readyState = (ok as WorkflowTransitionResult.Success).newState
+        assertEquals(JobStatus.READY_FOR_DELIVERY, readyState.jobs.first().status)
+        assertTrue(readyState.jobs.first().adminApprovedCompletion)
+        assertTrue(readyState.notifications.any { it.targetRole == UserRole.RECEPTIONIST && it.jobId == "JOB-1001" })
+    }
 }

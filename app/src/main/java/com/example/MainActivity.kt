@@ -60,6 +60,7 @@ fun AutoCareAppRoot(
     var selectedTabId by remember { mutableStateOf("dashboard") }
     var jobsStatusFilter by remember { mutableStateOf<JobStatus?>(null) }
     var inventoryLowStockOnly by remember { mutableStateOf(false) }
+    var inventoryInitialTab by remember { mutableIntStateOf(0) }
     val overlayStack = remember { mutableStateListOf<OverlayRoute>() }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -85,6 +86,7 @@ fun AutoCareAppRoot(
         selectedTabId = "dashboard"
         jobsStatusFilter = null
         inventoryLowStockOnly = false
+        inventoryInitialTab = 0
         overlayStack.clear()
     }
 
@@ -175,7 +177,10 @@ fun AutoCareAppRoot(
                     onSelect = { tabId ->
                         selectedTabId = tabId
                         if (tabId != "jobs" && tabId != "my_jobs") jobsStatusFilter = null
-                        if (tabId != "inventory") inventoryLowStockOnly = false
+                        if (tabId != "inventory") {
+                            inventoryLowStockOnly = false
+                            inventoryInitialTab = 0
+                        }
                     }
                 )
             }
@@ -258,6 +263,12 @@ fun AutoCareAppRoot(
                         },
                         onOpenInventoryLowStock = {
                             inventoryLowStockOnly = true
+                            inventoryInitialTab = 0
+                            selectedTabId = "inventory"
+                        },
+                        onOpenPartRequests = {
+                            inventoryLowStockOnly = false
+                            inventoryInitialTab = 1
                             selectedTabId = "inventory"
                         },
                         onOpenNotifications = { pushOverlay(OverlayRoute.Notifications) },
@@ -299,7 +310,8 @@ fun AutoCareAppRoot(
                         state = state,
                         currentUser = activeUser,
                         viewModel = viewModel,
-                        initialLowStockOnly = inventoryLowStockOnly
+                        initialLowStockOnly = inventoryLowStockOnly,
+                        initialTabIndex = inventoryInitialTab
                     )
 
                     "customers" -> CustomersScreen(

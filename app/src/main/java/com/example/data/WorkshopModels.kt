@@ -232,7 +232,8 @@ data class PartRequest(
     val requestedAt: Long,
     val approvedByName: String? = null,
     val issuedAt: Long? = null,
-    val notes: String = ""
+    val notes: String = "",
+    val isCustomPart: Boolean = false
 ) {
     val netConsumedQuantity: Int
         get() = if (status == PartRequestStatus.ISSUED) {

@@ -735,47 +735,26 @@ class WorkshopViewModel(
         return ActionResult.Success("Submitted")
     }
 
-    fun approveRepairCompletion(jobId: String): ActionResult {
-        if (actorRole() != UserRole.ADMIN) {
-            return emitBlocked("Only Admin can approve repair completion.")
+    private fun applyTransition(result: WorkflowTransitionResult): ActionResult {
+        return when (result) {
+            is WorkflowTransitionResult.Blocked -> emitBlocked(result.reason)
+            is WorkflowTransitionResult.Success -> {
+                updateState { result.newState }
+                emitSuccess(result.message)
+                ActionResult.Success(result.message)
+            }
         }
-        val job = _state.value.jobs.find { it.id == jobId } ?: return emitBlocked("Job not found.")
-        if (job.status == JobStatus.CANCELLED) return emitBlocked("Job is cancelled.")
-        if (!job.hasCustomerApproval) return emitBlocked("Customer approval is required first.")
+    }
 
-        val now = System.currentTimeMillis()
-        updateState { st ->
-            st.copy(
-                jobs = st.jobs.map { j ->
-                    if (j.id == jobId) {
-                        j.copy(
-                            status = JobStatus.READY_FOR_DELIVERY,
-                            mechanicSubmittedCompletion = true,
-                            adminApprovedCompletion = true,
-                            timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
-                                timestamp = now,
-                                title = "Admin Approved Completion",
-                                subtitle = "QC verified • Vehicle Ready for Delivery",
-                                actorName = actorName()
-                            )
-                        )
-                    } else j
-                },
-                notifications = listOf(
-                    WorkshopNotification(
-                        id = "N-${UUID.randomUUID().toString().take(6)}",
-                        targetRole = UserRole.RECEPTIONIST,
-                        title = "Vehicle Ready for Delivery",
-                        message = "$jobId passed Admin QC and is Ready for Delivery.",
-                        jobId = jobId,
-                        timestamp = now
-                    )
-                ) + st.notifications
+    fun approveRepairCompletion(jobId: String): ActionResult {
+        return applyTransition(
+            WorkshopWorkflowEngine.approveRepairCompletion(
+                state = _state.value,
+                jobId = jobId,
+                actorRole = actorRole(),
+                actorName = actorName()
             )
-        }
-        emitSuccess("Repair completion approved! $jobId is now Ready for Delivery.")
-        return ActionResult.Success("Approved")
+        )
     }
 
     // --- Job Cancellation (Admin Only, Keeps History, Warns on Issued Parts) ---
@@ -828,180 +807,94 @@ class WorkshopViewModel(
     // --- Inventory & Parts Workflow (Stock Deducted ONLY on Admin Issue!) ---
 
     fun requestPartForJob(jobId: String, partId: String, quantity: Int, notes: String): ActionResult {
-        if (quantity <= 0) return emitBlocked("Quantity must be at least 1.")
-        val current = _state.value
-        val job = current.jobs.find { it.id == jobId } ?: return emitBlocked("Job not found.")
-        if (job.status == JobStatus.CANCELLED) return emitBlocked("Cannot request parts for a cancelled job.")
-        val part = current.inventory.find { it.id == partId } ?: return emitBlocked("Part not found.")
-
-        val now = System.currentTimeMillis()
-        val req = PartRequest(
-            id = "PRQ-${UUID.randomUUID().toString().take(6)}",
-            jobId = jobId,
-            partId = part.id,
-            partName = part.name,
-            partCode = part.code,
-            quantityRequested = quantity,
-            unitSellingPrice = part.sellingPrice,
-            unitPurchasePrice = part.purchasePrice,
-            status = PartRequestStatus.REQUESTED,
-            requestedByName = actorName(),
-            requestedAt = now,
-            notes = notes.trim()
-        )
-
-        // Note: NO stock deduction here! Stock is strictly deducted when Admin issues the part.
-        updateState { st ->
-            st.copy(
-                partRequests = listOf(req) + st.partRequests,
-                jobs = st.jobs.map { j ->
-                    if (j.id == jobId) {
-                        j.copy(
-                            timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
-                                timestamp = now,
-                                title = "Spare Part Requested",
-                                subtitle = "${part.name} (Qty: $quantity) requested — awaiting Admin approval",
-                                actorName = actorName()
-                            )
-                        )
-                    } else j
-                },
-                notifications = listOf(
-                    WorkshopNotification(
-                        id = "N-${UUID.randomUUID().toString().take(6)}",
-                        targetRole = UserRole.ADMIN,
-                        title = "Spare Parts Request",
-                        message = "${actorName()} requested $quantity × ${part.name} for $jobId.",
-                        jobId = jobId,
-                        timestamp = now
-                    )
-                ) + st.notifications
+        return applyTransition(
+            WorkshopWorkflowEngine.requestInventoryPart(
+                state = _state.value,
+                jobId = jobId,
+                partId = partId,
+                quantity = quantity,
+                notes = notes,
+                actorName = actorName()
             )
-        }
-        emitSuccess("Part request submitted for Admin approval (stock unchanged until issued).")
-        return ActionResult.Success("Requested")
+        )
+    }
+
+    fun requestCustomPartForJob(
+        jobId: String,
+        partName: String,
+        partCode: String,
+        quantity: Int,
+        unitSellingPrice: Double,
+        unitPurchasePrice: Double,
+        notes: String
+    ): ActionResult {
+        return applyTransition(
+            WorkshopWorkflowEngine.requestCustomPart(
+                state = _state.value,
+                jobId = jobId,
+                partName = partName,
+                partCode = partCode,
+                quantity = quantity,
+                unitSellingPrice = unitSellingPrice,
+                unitPurchasePrice = unitPurchasePrice,
+                notes = notes,
+                actorName = actorName()
+            )
+        )
     }
 
     fun approvePartRequest(requestId: String): ActionResult {
-        if (actorRole() != UserRole.ADMIN) return emitBlocked("Only Admin can approve parts requests.")
-        updateState { st ->
-            st.copy(
-                partRequests = st.partRequests.map { r ->
-                    if (r.id == requestId && r.status == PartRequestStatus.REQUESTED) {
-                        r.copy(status = PartRequestStatus.APPROVED, approvedByName = actorName())
-                    } else r
-                }
+        return applyTransition(
+            WorkshopWorkflowEngine.approvePartRequest(
+                state = _state.value,
+                requestId = requestId,
+                actorRole = actorRole(),
+                actorName = actorName()
             )
-        }
-        emitSuccess("Parts request approved. Tap 'Issue Part' to deduct stock and hand over to mechanic.")
-        return ActionResult.Success("Approved")
+        )
     }
 
     fun rejectPartRequest(requestId: String): ActionResult {
-        if (actorRole() != UserRole.ADMIN) return emitBlocked("Only Admin can reject parts requests.")
-        updateState { st ->
-            st.copy(
-                partRequests = st.partRequests.map { r ->
-                    if (r.id == requestId && (r.status == PartRequestStatus.REQUESTED || r.status == PartRequestStatus.APPROVED)) {
-                        r.copy(status = PartRequestStatus.REJECTED, approvedByName = actorName())
-                    } else r
-                }
+        return applyTransition(
+            WorkshopWorkflowEngine.rejectPartRequest(
+                state = _state.value,
+                requestId = requestId,
+                actorRole = actorRole(),
+                actorName = actorName()
             )
-        }
-        emitSuccess("Parts request rejected.")
-        return ActionResult.Success("Rejected")
+        )
     }
 
     fun issuePartRequest(requestId: String): ActionResult {
-        if (actorRole() != UserRole.ADMIN) {
-            return emitBlocked("Action blocked: Only Admin can issue inventory parts.")
-        }
-        val current = _state.value
-        val req = current.partRequests.find { it.id == requestId } ?: return emitBlocked("Request not found.")
-        if (req.status == PartRequestStatus.ISSUED) return emitBlocked("Part already issued.")
-        if (req.status == PartRequestStatus.REJECTED) return emitBlocked("Rejected request cannot be issued.")
-
-        val part = current.inventory.find { it.id == req.partId } ?: return emitBlocked("Inventory part not found.")
-        if (part.availableStock < req.quantityRequested) {
-            return emitBlocked("Insufficient stock for ${part.name}. Available: ${part.availableStock}, Requested: ${req.quantityRequested}.")
-        }
-
-        val now = System.currentTimeMillis()
-        val newStock = part.availableStock - req.quantityRequested
-        val movement = StockMovement(
-            id = "SM-${UUID.randomUUID().toString().take(6)}",
-            partId = part.id,
-            partName = part.name,
-            type = StockMovementType.ISSUED_TO_JOB,
-            quantityDelta = -req.quantityRequested,
-            jobId = req.jobId,
-            note = "Issued to ${req.requestedByName}",
-            timestamp = now,
-            actorName = actorName()
-        )
-
-        val newNotifs = mutableListOf(
-            WorkshopNotification(
-                id = "N-${UUID.randomUUID().toString().take(6)}",
-                targetRole = UserRole.MECHANIC,
-                title = "Spare Parts Issued",
-                message = "${req.quantityRequested} × ${part.name} issued for ${req.jobId}.",
-                jobId = req.jobId,
-                timestamp = now
+        return applyTransition(
+            WorkshopWorkflowEngine.issuePartRequest(
+                state = _state.value,
+                requestId = requestId,
+                actorRole = actorRole(),
+                actorName = actorName()
             )
         )
-        if (newStock <= part.minStockLevel) {
-            newNotifs.add(
-                WorkshopNotification(
-                    id = "N-${UUID.randomUUID().toString().take(6)}",
-                    targetRole = UserRole.ADMIN,
-                    title = "Low Stock Alert",
-                    message = "${part.name} (${part.code}) is down to $newStock units (min: ${part.minStockLevel}).",
-                    jobId = null,
-                    timestamp = now
-                )
-            )
-        }
+    }
 
-        updateState { st ->
-            st.copy(
-                inventory = st.inventory.map { p ->
-                    if (p.id == part.id) p.copy(availableStock = newStock) else p
-                },
-                partRequests = st.partRequests.map { r ->
-                    if (r.id == requestId) {
-                        r.copy(
-                            status = PartRequestStatus.ISSUED,
-                            quantityIssued = r.quantityRequested,
-                            approvedByName = r.approvedByName ?: actorName(),
-                            issuedAt = now
-                        )
-                    } else r
-                },
-                stockMovements = listOf(movement) + st.stockMovements,
-                jobs = st.jobs.map { j ->
-                    if (j.id == req.jobId) {
-                        val nextStatus = if (j.status == JobStatus.WAITING_FOR_PARTS && j.hasCustomerApproval) {
-                            JobStatus.REPAIR_IN_PROGRESS
-                        } else j.status
-                        j.copy(
-                            status = nextStatus,
-                            timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
-                                timestamp = now,
-                                title = "Spare Part Issued",
-                                subtitle = "${req.quantityRequested} × ${part.name} issued (Stock deducted to $newStock)",
-                                actorName = actorName()
-                            )
-                        )
-                    } else j
-                },
-                notifications = newNotifs + st.notifications
+    fun restockAndIssuePartRequest(
+        requestId: String,
+        purchaseQty: Int,
+        unitPurchasePrice: Double,
+        unitSellingPrice: Double,
+        addToInventory: Boolean
+    ): ActionResult {
+        return applyTransition(
+            WorkshopWorkflowEngine.restockAndIssuePartRequest(
+                state = _state.value,
+                requestId = requestId,
+                purchaseQty = purchaseQty,
+                unitPurchasePrice = unitPurchasePrice,
+                unitSellingPrice = unitSellingPrice,
+                addToInventory = addToInventory,
+                actorRole = actorRole(),
+                actorName = actorName()
             )
-        }
-        emitSuccess("Issued ${req.quantityRequested} × ${part.name}. Remaining stock: $newStock.")
-        return ActionResult.Success("Issued")
+        )
     }
 
     fun recordPartUsage(requestId: String, usedQuantity: Int): ActionResult {
@@ -1023,42 +916,14 @@ class WorkshopViewModel(
     }
 
     fun returnUnusedPart(requestId: String, returnQuantity: Int): ActionResult {
-        val current = _state.value
-        val req = current.partRequests.find { it.id == requestId } ?: return emitBlocked("Request not found.")
-        if (req.status != PartRequestStatus.ISSUED) return emitBlocked("Only issued parts can be returned.")
-        val maxReturnable = req.quantityIssued - req.quantityReturned
-        if (returnQuantity <= 0 || returnQuantity > maxReturnable) {
-            return emitBlocked("Return quantity must be between 1 and $maxReturnable.")
-        }
-        val now = System.currentTimeMillis()
-        val movement = StockMovement(
-            id = "SM-${UUID.randomUUID().toString().take(6)}",
-            partId = req.partId,
-            partName = req.partName,
-            type = StockMovementType.RETURNED_FROM_JOB,
-            quantityDelta = +returnQuantity,
-            jobId = req.jobId,
-            note = "Unused part returned by ${actorName()}",
-            timestamp = now,
-            actorName = actorName()
-        )
-        updateState { st ->
-            st.copy(
-                inventory = st.inventory.map { p ->
-                    if (p.id == req.partId) p.copy(availableStock = p.availableStock + returnQuantity) else p
-                },
-                partRequests = st.partRequests.map { r ->
-                    if (r.id == requestId) {
-                        val newReturned = r.quantityReturned + returnQuantity
-                        val clampedUsed = r.quantityUsed.coerceAtMost(r.quantityIssued - newReturned)
-                        r.copy(quantityReturned = newReturned, quantityUsed = clampedUsed)
-                    } else r
-                },
-                stockMovements = listOf(movement) + st.stockMovements
+        return applyTransition(
+            WorkshopWorkflowEngine.returnUnusedPart(
+                state = _state.value,
+                requestId = requestId,
+                returnQuantity = returnQuantity,
+                actorName = actorName()
             )
-        }
-        emitSuccess("Returned $returnQuantity × ${req.partName} back to inventory stock.")
-        return ActionResult.Success("Returned")
+        )
     }
 
     fun saveInventoryPart(

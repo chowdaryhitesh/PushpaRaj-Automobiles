@@ -34,6 +34,7 @@ fun RoleDashboardScreen(
     onOpenJobsFiltered: (JobStatus?) -> Unit,
     onOpenNewJob: () -> Unit,
     onOpenInventoryLowStock: () -> Unit,
+    onOpenPartRequests: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenInvoices: () -> Unit,
     onSwitchRoleClick: (UserRole) -> Unit
@@ -135,6 +136,7 @@ fun RoleDashboardScreen(
                 onOpenJob = onOpenJob,
                 onOpenJobsFiltered = onOpenJobsFiltered,
                 onOpenInventoryLowStock = onOpenInventoryLowStock,
+                onOpenPartRequests = onOpenPartRequests,
                 onOpenInvoices = onOpenInvoices
             )
             UserRole.RECEPTIONIST -> ReceptionistDashboardContent(
@@ -218,6 +220,7 @@ private fun AdminDashboardContent(
     onOpenJob: (String) -> Unit,
     onOpenJobsFiltered: (JobStatus?) -> Unit,
     onOpenInventoryLowStock: () -> Unit,
+    onOpenPartRequests: () -> Unit,
     onOpenInvoices: () -> Unit
 ) {
     val metrics = remember(state.invoices, state.inventory) {
@@ -227,10 +230,14 @@ private fun AdminDashboardContent(
     val pendingApprovals = state.jobs.count { it.status == JobStatus.WAITING_FOR_APPROVAL }
     val waitingForParts = state.jobs.count { it.status == JobStatus.WAITING_FOR_PARTS }
     val inProgress = state.jobs.count { it.status == JobStatus.REPAIR_IN_PROGRESS }
-    val completedAwaitingQc = state.jobs.count { it.status == JobStatus.REPAIR_COMPLETED }
+    val completedAwaitingQcJobs = state.jobs.filter { it.status == JobStatus.REPAIR_COMPLETED && !it.adminApprovedCompletion }
+    val completedAwaitingQc = completedAwaitingQcJobs.size
     val readyForDelivery = state.jobs.count { it.status == JobStatus.READY_FOR_DELIVERY }
     val lowStockParts = state.inventory.filter { it.isLowStock }
-    val pendingPartReqs = state.partRequests.count { it.status == PartRequestStatus.REQUESTED }
+    val openPartReqs = state.partRequests.filter {
+        it.status == PartRequestStatus.REQUESTED || it.status == PartRequestStatus.APPROVED
+    }
+    val pendingPartReqs = openPartReqs.size
     val mechanics = state.staff.filter { it.role == UserRole.MECHANIC && it.active }
 
     LazyColumn(
@@ -343,6 +350,99 @@ private fun AdminDashboardContent(
                         BarChartEntry(label, sum, highlight = daysAgo == 0)
                     }
                     CleanBarChart(entries = entries, height = 128.dp)
+                }
+            }
+        }
+
+        // NEEDS YOUR APPROVAL QUEUE (Parts Requests + Repair Completion QC)
+        if (openPartReqs.isNotEmpty() || completedAwaitingQcJobs.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "Needs Your Approval",
+                    subtitle = "Action required on spare parts & QC completion"
+                )
+            }
+            if (openPartReqs.isNotEmpty()) {
+                item {
+                    SectionCard(
+                        onClick = onOpenPartRequests,
+                        contentPadding = PaddingValues(14.dp),
+                        modifier = Modifier.testTag("dashboard_pending_parts_card")
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(SoftAmberBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Inventory2, contentDescription = "Pending part requests", tint = SoftAmber)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Spare Part Requests (${openPartReqs.size})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = DeepNavy
+                                )
+                                Text(
+                                    openPartReqs.take(3).joinToString(", ") { "${it.quantityRequested}× ${it.partName} (${it.jobId})" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            StatusPill("Review", DeepNavy, MutedBlueSoft)
+                        }
+                    }
+                }
+            }
+            items(completedAwaitingQcJobs.size) { idx ->
+                val qcJob = completedAwaitingQcJobs[idx]
+                val cust = viewModel.getCustomer(qcJob.customerId)
+                val veh = viewModel.getVehicle(qcJob.vehicleId)
+                SectionCard(
+                    onClick = { onOpenJob(qcJob.id) },
+                    contentPadding = PaddingValues(14.dp),
+                    modifier = Modifier.testTag("dashboard_qc_approval_card_${qcJob.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "${qcJob.id} • Awaiting QC Approval",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                                color = SoftTeal
+                            )
+                            Text(
+                                "${veh?.model ?: "Vehicle"} (${veh?.registrationNumber ?: ""})",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = CharcoalText
+                            )
+                            Text(
+                                cust?.name ?: "Customer",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateSecondary
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = { viewModel.approveRepairCompletion(qcJob.id) },
+                            colors = ButtonDefaults.buttonColors(containerColor = SoftGreen),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("dashboard_approve_qc_btn_${qcJob.id}")
+                        ) {
+                            Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Approve QC")
+                        }
+                    }
                 }
             }
         }

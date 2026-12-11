@@ -380,60 +380,166 @@ fun EstimateBuilderDialog(
     }
 
     if (showPartPicker) {
+        var useCustom by remember(inventory.isEmpty()) { mutableStateOf(inventory.isEmpty()) }
+        var search by remember { mutableStateOf("") }
+        var customName by remember { mutableStateOf("") }
+        var customQty by remember { mutableStateOf("1") }
+        var customSelling by remember { mutableStateOf("") }
+        var pickerError by remember { mutableStateOf<String?>(null) }
+
+        val filtered = remember(inventory, search) {
+            if (search.isBlank()) inventory
+            else inventory.filter {
+                it.name.contains(search, true) || it.code.contains(search, true)
+            }
+        }
+
         AlertDialog(
             onDismissRequest = { showPartPicker = false },
             containerColor = PureWhite,
-            title = { Text("Select Inventory Part", color = DeepNavy) },
+            title = { Text("Add Spare Part to Estimate", color = DeepNavy) },
             text = {
                 Column(
                     modifier = Modifier
-                        .heightIn(max = 360.dp)
+                        .heightIn(max = 400.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    inventory.forEach { part ->
-                        Surface(
-                            color = SubtleSurface,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, BorderHairline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    partItems.add(
-                                        EstimatePartItem(
-                                            id = "EP-${UUID.randomUUID().toString().take(5)}",
-                                            partId = part.id,
-                                            partName = part.name,
-                                            quantity = 1,
-                                            unitSellingPrice = part.sellingPrice,
-                                            unitPurchasePrice = part.purchasePrice,
-                                            taxApplicable = true
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !useCustom,
+                            onClick = { useCustom = false; pickerError = null },
+                            label = { Text("Inventory (${inventory.size})") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = useCustom,
+                            onClick = { useCustom = true; pickerError = null },
+                            label = { Text("Custom Part") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (!useCustom) {
+                        if (inventory.isEmpty()) {
+                            Text(
+                                "Inventory is empty. Switch to 'Custom Part' to enter part name and selling price.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateSecondary
+                            )
+                        } else {
+                            IosSearchBar(query = search, onQueryChange = { search = it }, placeholder = "Search inventory part...")
+                            filtered.forEach { part ->
+                                Surface(
+                                    color = SubtleSurface,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, BorderHairline),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            partItems.add(
+                                                EstimatePartItem(
+                                                    id = "EP-${UUID.randomUUID().toString().take(5)}",
+                                                    partId = part.id,
+                                                    partName = part.name,
+                                                    quantity = 1,
+                                                    unitSellingPrice = part.sellingPrice,
+                                                    unitPurchasePrice = part.purchasePrice,
+                                                    taxApplicable = true
+                                                )
+                                            )
+                                            showPartPicker = false
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(part.name, style = MaterialTheme.typography.titleSmall, color = CharcoalText)
+                                            Text("${part.code} • Stock: ${part.availableStock}", style = MaterialTheme.typography.bodySmall, color = SlateSecondary)
+                                        }
+                                        Text(
+                                            WorkshopCalculations.formatInr(part.sellingPrice),
+                                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
+                                            color = DeepNavy
                                         )
-                                    )
-                                    showPartPicker = false
+                                    }
                                 }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(part.name, style = MaterialTheme.typography.titleSmall, color = CharcoalText)
-                                    Text("${part.code} • Stock: ${part.availableStock}", style = MaterialTheme.typography.bodySmall, color = SlateSecondary)
-                                }
-                                Text(
-                                    WorkshopCalculations.formatInr(part.sellingPrice),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
-                                    color = DeepNavy
-                                )
                             }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = customName,
+                            onValueChange = { customName = it; pickerError = null },
+                            label = { Text("Part Name *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = customQty,
+                                onValueChange = { customQty = it; pickerError = null },
+                                label = { Text("Qty *") },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.4f)
+                            )
+                            OutlinedTextField(
+                                value = customSelling,
+                                onValueChange = { customSelling = it; pickerError = null },
+                                label = { Text("Selling Price (₹) *") },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.6f)
+                            )
+                        }
+                        pickerError?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = SoftRed)
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showPartPicker = false }) { Text("Close") }
+                if (useCustom) {
+                    Button(
+                        onClick = {
+                            val qty = customQty.toIntOrNull()
+                            val price = customSelling.toDoubleOrNull()
+                            if (customName.isBlank()) {
+                                pickerError = "Enter part name."
+                                return@Button
+                            }
+                            if (qty == null || qty <= 0) {
+                                pickerError = "Enter valid quantity."
+                                return@Button
+                            }
+                            if (price == null || price < 0) {
+                                pickerError = "Enter valid selling price."
+                                return@Button
+                            }
+                            partItems.add(
+                                EstimatePartItem(
+                                    id = "EP-${UUID.randomUUID().toString().take(5)}",
+                                    partId = "CUSTOM-${UUID.randomUUID().toString().take(5)}",
+                                    partName = customName.trim(),
+                                    quantity = qty,
+                                    unitSellingPrice = price,
+                                    unitPurchasePrice = 0.0,
+                                    taxApplicable = true
+                                )
+                            )
+                            showPartPicker = false
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = DeepNavy)
+                    ) { Text("Add Part") }
+                } else {
+                    TextButton(onClick = { showPartPicker = false }) { Text("Close") }
+                }
+            },
+            dismissButton = {
+                if (useCustom) {
+                    TextButton(onClick = { showPartPicker = false }) { Text("Cancel") }
+                }
             }
         )
     }
