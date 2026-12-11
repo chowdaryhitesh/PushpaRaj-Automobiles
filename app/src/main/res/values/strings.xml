@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">PushpaRaj Automobiles</string>
+    <string name="app_tagline">Workshop Management System</string>
+    <string name="cd_app_logo">PushpaRaj Automobiles emblem</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_call_customer">Call customer</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_notifications">Notifications</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_add_photo">Add photo</string>
+    <string name="cd_delete_photo">Remove photo</string>
+    <string name="cd_download_pdf">Download PDF</string>
+    <string name="cd_share_pdf">Share PDF</string>
+</resources>

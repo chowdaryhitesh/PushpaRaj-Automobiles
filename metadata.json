@@ -1,0 +1,6 @@
+{
+  "name": "PushpaRaj Automobiles",
+  "description": "Automobile Workshop Management System — Client Approval Prototype for walk-in job cards, inspections, estimates, inventory, GST invoicing, and PDF reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
