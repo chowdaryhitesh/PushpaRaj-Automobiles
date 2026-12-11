@@ -1,0 +1,86 @@
+name: Build PushpaRaj Automobiles APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build & Publish Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Prepare debug signing keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Run unit tests and assemble Debug APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --tests "com.example.WorkshopDomainUnitTest" :app:assembleDebug --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk PushpaRaj-Automobiles.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PushpaRaj-Automobiles-APK
+          path: PushpaRaj-Automobiles.apk
+          retention-days: 30
+
+      - name: Publish latest APK release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_NOTES="Latest automated Android APK build for **PushpaRaj Automobiles** (commit \`${GITHUB_SHA::7}\`).
+
+          ### How to Install
+          1. Download **PushpaRaj-Automobiles.apk** below on your Android phone.
+          2. Open the downloaded APK and allow installing apps from this source if prompted.
+          3. Sign in with default staff PINs: Admin \`1234\`, Receptionist \`2345\`, Mechanic \`3456\`."
+
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk PushpaRaj-Automobiles.apk --clobber
+            gh release edit latest-apk \
+              --title "PushpaRaj Automobiles — Latest Android APK" \
+              --notes "$RELEASE_NOTES"
+          else
+            gh release create latest-apk PushpaRaj-Automobiles.apk \
+              --title "PushpaRaj Automobiles — Latest Android APK" \
+              --notes "$RELEASE_NOTES"
+          fi
