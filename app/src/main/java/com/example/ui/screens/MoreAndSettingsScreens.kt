@@ -34,14 +34,20 @@ import java.io.File
 fun MoreMenuScreen(
     state: WorkshopState,
     currentUser: StaffAccount,
+    syncMeta: com.example.viewmodel.WorkshopSyncMeta,
+    googleEmail: String?,
     onOpenNotifications: () -> Unit,
     onOpenInvoices: () -> Unit,
     onOpenCustomers: () -> Unit,
     onOpenSettings: () -> Unit,
-    onSwitchRole: (UserRole) -> Unit,
+    onSwitchStaff: (String) -> Unit,
+    onSwitchWorkshop: () -> Unit,
     onResetDemo: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onSignOutGoogle: () -> Unit,
+    onMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val unread = state.notifications.count { it.targetRole == currentUser.role && !it.isRead }
 
     Column(
@@ -56,6 +62,107 @@ fun MoreMenuScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Cloud Multi-Device Sync Card
+            item {
+                SectionCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.CloudDone, contentDescription = null, tint = SoftGreen, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Multi-Device Cloud Sync", style = MaterialTheme.typography.titleMedium, color = DeepNavy)
+                        }
+                        when (val st = syncMeta.status) {
+                            is com.example.viewmodel.CloudSyncStatus.Live -> StatusPill(
+                                text = if (st.isFromCache) "Offline Cache" else "Live Sync",
+                                fgColor = if (st.isFromCache) SoftAmber else SoftGreen,
+                                bgColor = if (st.isFromCache) SoftAmberBg else SoftGreenBg
+                            )
+                            is com.example.viewmodel.CloudSyncStatus.Loading -> StatusPill("Syncing...", MutedSteelBlue, MutedBlueSoft)
+                            is com.example.viewmodel.CloudSyncStatus.Error -> StatusPill("Sync Issue", SoftRed, SoftRedBg)
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Surface(
+                        color = SubtleSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, BorderHairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("WORKSHOP SYNC CODE", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                                Text(
+                                    text = syncMeta.joinCode,
+                                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
+                                    fontWeight = FontWeight.Bold,
+                                    color = DeepNavy
+                                )
+                                Text(
+                                    text = "${syncMeta.memberCount} connected Google account(s)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateSecondary
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Workshop Sync Code", syncMeta.joinCode))
+                                        onMessage("Sync Code ${syncMeta.joinCode} copied to clipboard.")
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("copy_sync_code_btn")
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy sync code", modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Copy")
+                                }
+                                Button(
+                                    onClick = {
+                                        val shareText = "Join ${state.settings.workshopName} live multi-device sync!\n" +
+                                            "Workshop Sync Code: ${syncMeta.joinCode}\n" +
+                                            "Open PushpaRaj Automobiles -> Sign in with Google -> Join Existing Workshop -> Enter ${syncMeta.joinCode}."
+                                        val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(android.content.Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        context.startActivity(android.content.Intent.createChooser(sendIntent, "Share Workshop Sync Code"))
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = DeepNavy),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("share_sync_code_btn")
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = "Share sync code", modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Share")
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Share this code with your Receptionist and Mechanic phones so everyone sees the exact same jobs, parts requests, and invoices live.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateSecondary
+                    )
+                    if (!googleEmail.isNullOrBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("Signed in as $googleEmail", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                    }
+                }
+            }
+
             // Profile Card
             item {
                 SectionCard {
@@ -82,16 +189,43 @@ fun MoreMenuScreen(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text("Quick Switch Role (Demo)", style = MaterialTheme.typography.labelMedium, color = SlateSecondary)
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        UserRole.entries.forEach { role ->
-                            FilterChip(
-                                selected = currentUser.role == role,
-                                onClick = { onSwitchRole(role) },
-                                label = { Text(role.shortLabel) },
-                                modifier = Modifier.weight(1f)
-                            )
+                    Text("Quick Switch Staff Login (On This Device)", style = MaterialTheme.typography.labelMedium, color = SlateSecondary)
+                    Spacer(Modifier.height(8.dp))
+                    val activeStaff = state.staff.filter { it.active }
+                    val mgmt = activeStaff.filter { it.role != UserRole.MECHANIC }
+                    val mechs = activeStaff.filter { it.role == UserRole.MECHANIC }
+                    if (mgmt.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            mgmt.forEach { acc ->
+                                FilterChip(
+                                    selected = currentUser.id == acc.id,
+                                    onClick = { onSwitchStaff(acc.id) },
+                                    label = { Text(acc.name, maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                    if (mechs.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        mechs.chunked(3).forEach { chunk ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                chunk.forEach { acc ->
+                                    FilterChip(
+                                        selected = currentUser.id == acc.id,
+                                        onClick = { onSwitchStaff(acc.id) },
+                                        label = { Text(acc.name, maxLines = 1) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(3 - chunk.size) { Spacer(Modifier.weight(1f)) }
+                            }
                         }
                     }
                 }
@@ -139,24 +273,42 @@ fun MoreMenuScreen(
                 }
             }
 
-            // Demo Utilities & Sign Out
+            // Cloud & Session Controls
             item {
                 SectionCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                     MoreMenuRow(
-                        icon = Icons.Default.RestartAlt,
-                        title = "Clear All Workshop Data",
-                        subtitle = "Wipe all jobs, customers, inventory & invoices for a fresh start",
-                        onClick = onResetDemo,
-                        testTag = "more_reset_demo"
+                        icon = Icons.Default.SwapHoriz,
+                        title = "Switch or Join Another Workshop",
+                        subtitle = "Connect to a different Workshop Sync Code",
+                        onClick = onSwitchWorkshop,
+                        testTag = "more_switch_workshop"
+                    )
+                    if (currentUser.role == UserRole.ADMIN) {
+                        HorizontalDivider(color = DividerLight)
+                        MoreMenuRow(
+                            icon = Icons.Default.RestartAlt,
+                            title = "Clear All Workshop Cloud Data",
+                            subtitle = "Wipe all jobs, customers, inventory & invoices across all synced devices",
+                            onClick = onResetDemo,
+                            testTag = "more_reset_demo"
+                        )
+                    }
+                    HorizontalDivider(color = DividerLight)
+                    MoreMenuRow(
+                        icon = Icons.Default.Lock,
+                        title = "Lock / Switch Staff PIN",
+                        subtitle = "Return to Staff PIN entry screen (stays synced)",
+                        onClick = onLogout,
+                        testTag = "more_logout"
                     )
                     HorizontalDivider(color = DividerLight)
                     MoreMenuRow(
                         icon = Icons.Default.Logout,
-                        title = "Lock / Sign Out",
-                        subtitle = "Return to Staff PIN entry screen",
+                        title = "Sign Out Google Account",
+                        subtitle = "Disconnect this device from cloud sync",
                         isDestructive = true,
-                        onClick = onLogout,
-                        testTag = "more_logout"
+                        onClick = onSignOutGoogle,
+                        testTag = "more_google_sign_out"
                     )
                 }
             }
@@ -519,8 +671,12 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Staff Accounts & PINs", style = MaterialTheme.typography.titleMedium, color = DeepNavy)
-                        Text("Manage role logins and 4-digit PINs", style = MaterialTheme.typography.bodySmall, color = SlateSecondary)
+                        Text("Staff Logins & PINs", style = MaterialTheme.typography.titleMedium, color = DeepNavy)
+                        Text(
+                            "${state.staff.count { it.role == UserRole.ADMIN }} Admin • ${state.staff.count { it.role == UserRole.RECEPTIONIST }} Receptionist • ${state.staff.count { it.role == UserRole.MECHANIC }} Mechanics",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateSecondary
+                        )
                     }
                     FilledTonalButton(
                         onClick = {
@@ -530,29 +686,45 @@ fun SettingsScreen(
                     ) { Text("+ Add Staff") }
                 }
                 Spacer(Modifier.height(10.dp))
-                state.staff.forEach { acc ->
-                    Surface(
-                        color = SubtleSurface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, BorderHairline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp)
-                            .clickable {
-                                editingStaff = acc
-                                showStaffDialog = true
+                val groupedRoles = listOf(
+                    "Admin" to state.staff.filter { it.role == UserRole.ADMIN },
+                    "Receptionist" to state.staff.filter { it.role == UserRole.RECEPTIONIST },
+                    "Mechanics" to state.staff.filter { it.role == UserRole.MECHANIC }
+                )
+                groupedRoles.forEach { (groupTitle, members) ->
+                    if (members.isNotEmpty()) {
+                        Text(
+                            text = "${groupTitle.uppercase()} (${members.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMuted,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+                        )
+                        members.forEach { acc ->
+                            Surface(
+                                color = SubtleSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, BorderHairline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .clickable {
+                                        editingStaff = acc
+                                        showStaffDialog = true
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(acc.name, style = MaterialTheme.typography.titleSmall, color = CharcoalText)
+                                        Text(acc.role.displayName, style = MaterialTheme.typography.bodySmall, color = SlateSecondary)
+                                    }
+                                    StatusPill("PIN ${acc.pin}", DeepNavy, MutedBlueSoft)
+                                }
                             }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(acc.name, style = MaterialTheme.typography.titleSmall, color = CharcoalText)
-                                Text(acc.role.displayName, style = MaterialTheme.typography.bodySmall, color = SlateSecondary)
-                            }
-                            StatusPill("PIN ${acc.pin}", DeepNavy, MutedBlueSoft)
                         }
                     }
                 }

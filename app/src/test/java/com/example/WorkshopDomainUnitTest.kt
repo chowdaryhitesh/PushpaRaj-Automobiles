@@ -10,10 +10,30 @@ class WorkshopDomainUnitTest {
     fun freshInitialStateHasDefaultPinsAndZeroSampleRecords() {
         val state = WorkshopSeedData.createInitialState()
         assertEquals("PushpaRaj Automobiles", state.settings.workshopName)
-        assertEquals("1234", state.staff.first { it.role == UserRole.ADMIN }.pin)
-        assertEquals("2345", state.staff.first { it.role == UserRole.RECEPTIONIST }.pin)
-        assertEquals("3456", state.staff.first { it.role == UserRole.MECHANIC }.pin)
-        assertEquals(3, state.staff.size)
+        assertEquals(5, state.staff.size)
+
+        val admins = state.staff.filter { it.role == UserRole.ADMIN }
+        val receptionists = state.staff.filter { it.role == UserRole.RECEPTIONIST }
+        val mechanics = state.staff.filter { it.role == UserRole.MECHANIC }
+        assertEquals(1, admins.size)
+        assertEquals(1, receptionists.size)
+        assertEquals(3, mechanics.size)
+
+        assertEquals("1234", admins[0].pin)
+        assertEquals("2345", receptionists[0].pin)
+        assertEquals(listOf("3456", "4567", "5678"), mechanics.map { it.pin })
+
+        // Verify legacy 3-staff rosters automatically upgrade to 1 Admin, 1 Receptionist, 3 Mechanics
+        val legacy = listOf(
+            StaffAccount("STF-1", "Owner", UserRole.ADMIN, "1234", ""),
+            StaffAccount("STF-2", "Desk", UserRole.RECEPTIONIST, "2345", ""),
+            StaffAccount("STF-3", "Raju", UserRole.MECHANIC, "3456", "")
+        )
+        val upgraded = WorkshopSeedData.ensureRequiredStaffRoster(legacy)
+        assertEquals(5, upgraded.size)
+        assertEquals(3, upgraded.count { it.role == UserRole.MECHANIC })
+        assertEquals("Raju", upgraded.first { it.id == "STF-3" }.name)
+        assertEquals(5, upgraded.map { it.pin }.toSet().size)
 
         assertTrue(state.customers.isEmpty())
         assertTrue(state.vehicles.isEmpty())
@@ -118,9 +138,13 @@ class WorkshopDomainUnitTest {
     }
 
     @Test
-    fun viewModelHasStandardAndroidViewModelConstructorAndStateSerializesCleanly() {
+    fun viewModelHasCloudRepositoryConstructorAndStateSerializesCleanly() {
         val ctor = com.example.viewmodel.WorkshopViewModel::class.java
-            .getConstructor(android.app.Application::class.java)
+            .getConstructor(
+                FirestoreWorkshopRepository::class.java,
+                String::class.java,
+                String::class.java
+            )
         assertNotNull(ctor)
 
         val moshi = com.squareup.moshi.Moshi.Builder()

@@ -1,0 +1,492 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all unmatched paths by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'chowdaryhitesh8@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidMemberUids(listVal) {
+      return listVal is list && listVal.size() >= 1 && listVal.size() <= 25 && listVal[0] is string;
+    }
+
+    function isWorkshopMember(workshopId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/workshops/$(workshopId)) &&
+        (request.auth.uid in get(/databases/$(database)/documents/workshops/$(workshopId)).data.memberUids);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalInt(data, key) {
+      return !(key in data) || data[key] == null || data[key] is int;
+    }
+
+    function isValidNumber(val) {
+      return val is int || val is float;
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidUserProfile(data) {
+      return isValidString(data.userId, 1, 128) &&
+        isValidString(data.displayName, 1, 80) &&
+        isOptionalString(data, 'email', 160) &&
+        isOptionalString(data, 'activeWorkshopId', 64) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkshop(data) {
+      return isValidString(data.ownerId, 1, 128) &&
+        isValidString(data.workshopName, 1, 100) &&
+        isValidString(data.joinCode, 4, 32) &&
+        isValidMemberUids(data.memberUids) &&
+        (data.ownerId in data.memberUids) &&
+        data.settings is map &&
+        data.staff is list && data.staff.size() <= 25 && (data.staff.size() == 0 || data.staff[0] is map) &&
+        data.suppliers is list && data.suppliers.size() <= 100 && (data.suppliers.size() == 0 || data.suppliers[0] is map) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomer(data) {
+      return isValidString(data.ownerId, 1, 128) &&
+        isValidMemberUids(data.memberUids) &&
+        isValidString(data.name, 1, 120) &&
+        isValidString(data.phone, 0, 32) &&
+        data.createdAtMillis is int &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVehicle(data) {
+      return isValidString(data.ownerId, 1, 128) &&
+        isValidMemberUids(data.memberUids) &&
+        isValidString(data.customerId, 1, 128) &&
+        isValidString(data.registrationNumber, 1, 40) &&
+        isValidString(data.model, 1, 80) &&
+        isOptionalString(data, 'brand', 60) &&
+        isOptionalString(data, 'fuelType', 32) &&
+        isOptionalString(data, 'color', 40) &&
+        isOptionalString(data, 'odometer', 32) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidJob(data) {
+      return isValidString(data.ownerId, 1, 128) &&
+        isValidMemberUids(data.memberUids) &&
+        isValidString(data.customerId, 1, 128) &&
+        isValidString(data.vehicleId, 1, 128) &&
+        data.createdAtMillis is int &&
+        data.status in ['ASSIGNED', 'INSPECTION', 'WAITING_FOR_APPROVAL', 'REPAIR_IN_PROGRESS', 'WAITING_FOR_PARTS', 'REPAIR_COMPLETED', 'READY_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'] &&
+        isOptionalString(data, 'assignedMechanicId', 128) &&
+        isValidString(data.complaintNotes, 0, 2000) &&
+        isValidString(data.inspectionNotes, 0, 2000) &&
+        data.requireBeforeAfterPhotos is bool &&
+        data.mechanicSubmittedCompletion is bool &&
+        data.adminApprovedCompletion is bool &&
+        data.photos is list && data.photos.size() <= 40 && (data.photos.size() == 0 || data.photos[0] is map) &&
+        data.estimates is list && data.estimates.size() <= 20 && (data.estimates.size() == 0 || data.estimates[0] is map) &&
+        data.timeline is list && data.timeline.size() <= 150 && (data.timeline.size() == 0 || data.timeline[0] is map) &&
+        isOptionalString(data, 'cancellationReason', 500) &&
+        isOptionalString(data, 'cancelledByName', 100) &&
+        isOptionalInt(data, 'cancelledAt') &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInventoryPart(data) {
+      return isValidString(data.ownerId, 1, 128) &&
+        isValidMemberUids(data.memberUids) &&
+        isValidString(data.name, 1, 120) &&
+        isValidString(data.code, 1, 48) &&
+        isValidString(data.category, 1, 60) &&
+        isValidNumber(data.purchasePrice) && data.purchasePrice >= 0 &&
+        isValidNumber(data.sellingPrice) && data.sellingPrice >= 0 &&
+        data.availableStock is int && data.availableStock >= 0 &&
+        data.minStockLevel is int && data.minStockLevel >= 0 &&
+        isValidString(data.supplierId, 0, 128) &&
+        isValidString(data.supplierName, 0, 120) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPartRequest(data) {
+      return isValidString(data.ownerId, 1, 128) &&
+        isValidMemberUids(data.memberUids) &&
+        isValidString(data.jobId, 1, 128) &&
+        isValidString(data.partId, 1, 128) &&
+        isValidString(data.partName, 1, 120) &&
+        isValidString(data.partCode, 1, 48) &&
+        data.quantityRequested is int && data.quantityRequested >= 1 &&
+        data.quantityIssued is int && data.quantityIssued >= 0 &&
+        data.quantityUsed is int && data.quantityUsed >= 0 &&
+        data.quantityReturned is int && data.quantityReturned >= 0 &&
+        isValidNumber(data.unitSellingPrice) && data.unitSellingPrice >= 0 &&
+        isValidNumber(data.unitPurchasePrice) && data.unitPurchasePrice >= 0 &&
+        data.status in ['REQUESTED', 'APPROVED', 'ISSUED', 'REJECTED'] &&
+        isValidString(data.requestedByName, 1, 100) &&
+        data.requestedAt is int &&
+        isOptionalString(data, 'approvedByName', 100) &&
+        isOptionalInt(data, 'issuedAt') &&
+        isValidString(data.notes, 0, 500) &&
+        data.customPart is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStockMovement(data) {
+      return isValidString(data.ownerId, 1, 128) &&
+        isValidMemberUids(data.memberUids) &&
+        isValidString(data.partId, 1, 128) &&
+        isValidString(data.partName, 1, 120) &&
+        data.type in ['PURCHASE', 'ISSUED_TO_JOB', 'RETURNED_FROM_JOB', 'ADJUSTMENT'] &&
+        data.quantityDelta is int &&
+        isOptionalString(data, 'jobId', 128) &&
+        isValidString(data.note, 0, 500) &&
+        data.timestamp is int &&
+        isValidString(data.actorName, 1, 100) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvoice(data) {
+      return isValidString(data.ownerId, 1, 128) &&
+        isValidMemberUids(data.memberUids) &&
+        isValidString(data.jobId, 1, 128) &&
+        isValidString(data.customerId, 1, 128) &&
+        isValidString(data.vehicleId, 1, 128) &&
+        data.createdAtMillis is int &&
+        data.labourItems is list && data.labourItems.size() <= 50 && (data.labourItems.size() == 0 || data.labourItems[0] is map) &&
+        data.partItems is list && data.partItems.size() <= 50 && (data.partItems.size() == 0 || data.partItems[0] is map) &&
+        isValidNumber(data.additionalCharges) && data.additionalCharges >= 0 &&
+        data.additionalChargesTaxable is bool &&
+        isValidNumber(data.discount) && data.discount >= 0 &&
+        data.gstEnabled is bool &&
+        data.gstType in ['CGST_SGST', 'IGST'] &&
+        isValidNumber(data.gstPercent) && data.gstPercent >= 0 && data.gstPercent <= 100 &&
+        isValidNumber(data.taxableAmount) && data.taxableAmount >= 0 &&
+        isValidNumber(data.cgstAmount) && data.cgstAmount >= 0 &&
+        isValidNumber(data.sgstAmount) && data.sgstAmount >= 0 &&
+        isValidNumber(data.igstAmount) && data.igstAmount >= 0 &&
+        isValidNumber(data.grandTotal) && data.grandTotal >= 0 &&
+        data.payments is list && data.payments.size() <= 50 && (data.payments.size() == 0 || data.payments[0] is map) &&
+        isOptionalString(data, 'notes', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNotification(data) {
+      return isValidString(data.ownerId, 1, 128) &&
+        isValidMemberUids(data.memberUids) &&
+        data.targetRole in ['ADMIN', 'RECEPTIONIST', 'MECHANIC'] &&
+        isValidString(data.title, 1, 120) &&
+        isValidString(data.message, 1, 500) &&
+        isOptionalString(data, 'jobId', 128) &&
+        data.timestamp is int &&
+        data.read is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // --- COLLECTION 1: PRIVATE USER PROFILES ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeWorkshopId', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeWorkshopId', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // --- COLLECTION 2: SHARED WORKSHOPS ---
+    match /workshops/{workshopId} {
+      allow get: if isSignedIn() && isValidId(workshopId) && (
+        request.auth.uid in existing().memberUids || isAdmin()
+      );
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+      allow create: if isSignedIn() &&
+        isValidId(workshopId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().joinCode == workshopId &&
+        (request.auth.uid in incoming().memberUids) &&
+        incoming().keys().hasAll(['ownerId', 'workshopName', 'joinCode', 'memberUids', 'settings', 'staff', 'suppliers', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'workshopName', 'joinCode', 'memberUids', 'settings', 'staff', 'suppliers', 'createdAt', 'updatedAt']) &&
+        isValidWorkshop(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(workshopId) &&
+        isValidWorkshop(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().joinCode == existing().joinCode &&
+        incoming().createdAt == existing().createdAt && (
+          // Action 1: Admin escape hatch or existing workshop member updates workshop settings/staff/suppliers
+          ((isAdmin() || request.auth.uid in existing().memberUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['workshopName', 'settings', 'staff', 'suppliers', 'memberUids', 'updatedAt'])) ||
+          // Action 2: New stakeholder joins workshop using exact workshopId/joinCode (adds ONLY their own UID)
+          (!(request.auth.uid in existing().memberUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+            incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+            (request.auth.uid in incoming().memberUids) &&
+            incoming().memberUids.hasAll(existing().memberUids))
+        );
+
+      allow delete: if isSignedIn() && isValidId(workshopId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // --- SUBCOLLECTION: CUSTOMERS ---
+      match /customers/{customerId} {
+        allow get: if isSignedIn() && isValidId(workshopId) && isValidId(customerId) && (request.auth.uid in existing().memberUids || isWorkshopMember(workshopId) || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() && isValidId(workshopId) && isValidId(customerId) &&
+          incoming().ownerId == request.auth.uid &&
+          (request.auth.uid in incoming().memberUids) &&
+          incoming().keys().hasAll(['ownerId', 'memberUids', 'name', 'phone', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'phone', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+          isValidCustomer(incoming()) &&
+          isWorkshopMember(workshopId);
+
+        allow update: if isSignedIn() && isValidId(workshopId) && isValidId(customerId) &&
+          isValidCustomer(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isWorkshopMember(workshopId)) && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'memberUids', 'updatedAt'])
+          );
+
+        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(customerId) && (isWorkshopMember(workshopId) || isAdmin());
+      }
+
+      // --- SUBCOLLECTION: VEHICLES ---
+      match /vehicles/{vehicleId} {
+        allow get: if isSignedIn() && isValidId(workshopId) && isValidId(vehicleId) && (request.auth.uid in existing().memberUids || isWorkshopMember(workshopId) || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() && isValidId(workshopId) && isValidId(vehicleId) &&
+          incoming().ownerId == request.auth.uid &&
+          (request.auth.uid in incoming().memberUids) &&
+          incoming().keys().hasAll(['ownerId', 'memberUids', 'customerId', 'registrationNumber', 'model', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'memberUids', 'customerId', 'registrationNumber', 'model', 'brand', 'fuelType', 'color', 'odometer', 'createdAt', 'updatedAt']) &&
+          isValidVehicle(incoming()) &&
+          isWorkshopMember(workshopId);
+
+        allow update: if isSignedIn() && isValidId(workshopId) && isValidId(vehicleId) &&
+          isValidVehicle(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().customerId == existing().customerId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isWorkshopMember(workshopId)) && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['registrationNumber', 'model', 'brand', 'fuelType', 'color', 'odometer', 'memberUids', 'updatedAt'])
+          );
+
+        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(vehicleId) && (isWorkshopMember(workshopId) || isAdmin());
+      }
+
+      // --- SUBCOLLECTION: JOBS ---
+      match /jobs/{jobId} {
+        allow get: if isSignedIn() && isValidId(workshopId) && isValidId(jobId) && (request.auth.uid in existing().memberUids || isWorkshopMember(workshopId) || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() && isValidId(workshopId) && isValidId(jobId) &&
+          incoming().ownerId == request.auth.uid &&
+          (request.auth.uid in incoming().memberUids) &&
+          incoming().keys().hasAll(['ownerId', 'memberUids', 'customerId', 'vehicleId', 'createdAtMillis', 'status', 'complaintNotes', 'inspectionNotes', 'requireBeforeAfterPhotos', 'mechanicSubmittedCompletion', 'adminApprovedCompletion', 'photos', 'estimates', 'timeline', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'memberUids', 'customerId', 'vehicleId', 'createdAtMillis', 'status', 'assignedMechanicId', 'complaintNotes', 'inspectionNotes', 'requireBeforeAfterPhotos', 'mechanicSubmittedCompletion', 'adminApprovedCompletion', 'photos', 'estimates', 'timeline', 'cancellationReason', 'cancelledByName', 'cancelledAt', 'createdAt', 'updatedAt']) &&
+          isValidJob(incoming()) &&
+          isWorkshopMember(workshopId);
+
+        allow update: if isSignedIn() && isValidId(workshopId) && isValidId(jobId) &&
+          isValidJob(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().customerId == existing().customerId &&
+          incoming().vehicleId == existing().vehicleId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isWorkshopMember(workshopId)) && (
+            // Terminal state lock: CANCELLED jobs can only update memberUids (sync) unless Admin
+            (existing().status == 'CANCELLED' &&
+              (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))) ||
+            (existing().status != 'CANCELLED' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedMechanicId', 'complaintNotes', 'inspectionNotes', 'requireBeforeAfterPhotos', 'mechanicSubmittedCompletion', 'adminApprovedCompletion', 'photos', 'estimates', 'timeline', 'cancellationReason', 'cancelledByName', 'cancelledAt', 'memberUids', 'updatedAt']))
+          );
+
+        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(jobId) && (isWorkshopMember(workshopId) || isAdmin());
+      }
+
+      // --- SUBCOLLECTION: INVENTORY ---
+      match /inventory/{partId} {
+        allow get: if isSignedIn() && isValidId(workshopId) && isValidId(partId) && (request.auth.uid in existing().memberUids || isWorkshopMember(workshopId) || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() && isValidId(workshopId) && isValidId(partId) &&
+          incoming().ownerId == request.auth.uid &&
+          (request.auth.uid in incoming().memberUids) &&
+          incoming().keys().hasAll(['ownerId', 'memberUids', 'name', 'code', 'category', 'purchasePrice', 'sellingPrice', 'availableStock', 'minStockLevel', 'supplierId', 'supplierName', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'code', 'category', 'purchasePrice', 'sellingPrice', 'availableStock', 'minStockLevel', 'supplierId', 'supplierName', 'createdAt', 'updatedAt']) &&
+          isValidInventoryPart(incoming()) &&
+          isWorkshopMember(workshopId);
+
+        allow update: if isSignedIn() && isValidId(workshopId) && isValidId(partId) &&
+          isValidInventoryPart(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isWorkshopMember(workshopId)) && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'category', 'purchasePrice', 'sellingPrice', 'availableStock', 'minStockLevel', 'supplierId', 'supplierName', 'memberUids', 'updatedAt'])
+          );
+
+        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(partId) && (isWorkshopMember(workshopId) || isAdmin());
+      }
+
+      // --- SUBCOLLECTION: PART REQUESTS ---
+      match /part_requests/{requestId} {
+        allow get: if isSignedIn() && isValidId(workshopId) && isValidId(requestId) && (request.auth.uid in existing().memberUids || isWorkshopMember(workshopId) || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() && isValidId(workshopId) && isValidId(requestId) &&
+          incoming().ownerId == request.auth.uid &&
+          (request.auth.uid in incoming().memberUids) &&
+          incoming().keys().hasAll(['ownerId', 'memberUids', 'jobId', 'partId', 'partName', 'partCode', 'quantityRequested', 'quantityIssued', 'quantityUsed', 'quantityReturned', 'unitSellingPrice', 'unitPurchasePrice', 'status', 'requestedByName', 'requestedAt', 'notes', 'customPart', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'memberUids', 'jobId', 'partId', 'partName', 'partCode', 'quantityRequested', 'quantityIssued', 'quantityUsed', 'quantityReturned', 'unitSellingPrice', 'unitPurchasePrice', 'status', 'requestedByName', 'requestedAt', 'approvedByName', 'issuedAt', 'notes', 'customPart', 'createdAt', 'updatedAt']) &&
+          isValidPartRequest(incoming()) &&
+          isWorkshopMember(workshopId);
+
+        allow update: if isSignedIn() && isValidId(workshopId) && isValidId(requestId) &&
+          isValidPartRequest(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().jobId == existing().jobId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isWorkshopMember(workshopId)) && (
+            (existing().status == 'REJECTED' &&
+              (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))) ||
+            (existing().status != 'REJECTED' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['partId', 'partCode', 'quantityIssued', 'quantityUsed', 'quantityReturned', 'unitSellingPrice', 'unitPurchasePrice', 'status', 'approvedByName', 'issuedAt', 'notes', 'customPart', 'memberUids', 'updatedAt']))
+          );
+
+        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(requestId) && (isWorkshopMember(workshopId) || isAdmin());
+      }
+
+      // --- SUBCOLLECTION: STOCK MOVEMENTS ---
+      match /stock_movements/{movementId} {
+        allow get: if isSignedIn() && isValidId(workshopId) && isValidId(movementId) && (request.auth.uid in existing().memberUids || isWorkshopMember(workshopId) || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() && isValidId(workshopId) && isValidId(movementId) &&
+          incoming().ownerId == request.auth.uid &&
+          (request.auth.uid in incoming().memberUids) &&
+          incoming().keys().hasAll(['ownerId', 'memberUids', 'partId', 'partName', 'type', 'quantityDelta', 'note', 'timestamp', 'actorName', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'memberUids', 'partId', 'partName', 'type', 'quantityDelta', 'jobId', 'note', 'timestamp', 'actorName', 'createdAt', 'updatedAt']) &&
+          isValidStockMovement(incoming()) &&
+          isWorkshopMember(workshopId);
+
+        allow update: if isSignedIn() && isValidId(workshopId) && isValidId(movementId) &&
+          isValidStockMovement(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isWorkshopMember(workshopId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(movementId) && (isWorkshopMember(workshopId) || isAdmin());
+      }
+
+      // --- SUBCOLLECTION: INVOICES ---
+      match /invoices/{invoiceId} {
+        allow get: if isSignedIn() && isValidId(workshopId) && isValidId(invoiceId) && (request.auth.uid in existing().memberUids || isWorkshopMember(workshopId) || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() && isValidId(workshopId) && isValidId(invoiceId) &&
+          incoming().ownerId == request.auth.uid &&
+          (request.auth.uid in incoming().memberUids) &&
+          incoming().keys().hasAll(['ownerId', 'memberUids', 'jobId', 'customerId', 'vehicleId', 'createdAtMillis', 'labourItems', 'partItems', 'additionalCharges', 'additionalChargesTaxable', 'discount', 'gstEnabled', 'gstType', 'gstPercent', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'grandTotal', 'payments', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'memberUids', 'jobId', 'customerId', 'vehicleId', 'createdAtMillis', 'labourItems', 'partItems', 'additionalCharges', 'additionalChargesTaxable', 'discount', 'gstEnabled', 'gstType', 'gstPercent', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'grandTotal', 'payments', 'notes', 'createdAt', 'updatedAt']) &&
+          isValidInvoice(incoming()) &&
+          isWorkshopMember(workshopId);
+
+        allow update: if isSignedIn() && isValidId(workshopId) && isValidId(invoiceId) &&
+          isValidInvoice(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().jobId == existing().jobId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isWorkshopMember(workshopId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['labourItems', 'partItems', 'additionalCharges', 'additionalChargesTaxable', 'discount', 'gstEnabled', 'gstType', 'gstPercent', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'grandTotal', 'payments', 'notes', 'memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(invoiceId) && (isWorkshopMember(workshopId) || isAdmin());
+      }
+
+      // --- SUBCOLLECTION: NOTIFICATIONS ---
+      match /notifications/{notificationId} {
+        allow get: if isSignedIn() && isValidId(workshopId) && isValidId(notificationId) && (request.auth.uid in existing().memberUids || isWorkshopMember(workshopId) || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() && isValidId(workshopId) && isValidId(notificationId) &&
+          incoming().ownerId == request.auth.uid &&
+          (request.auth.uid in incoming().memberUids) &&
+          incoming().keys().hasAll(['ownerId', 'memberUids', 'targetRole', 'title', 'message', 'timestamp', 'read', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'memberUids', 'targetRole', 'title', 'message', 'jobId', 'timestamp', 'read', 'createdAt', 'updatedAt']) &&
+          isValidNotification(incoming()) &&
+          isWorkshopMember(workshopId);
+
+        allow update: if isSignedIn() && isValidId(workshopId) && isValidId(notificationId) &&
+          isValidNotification(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isWorkshopMember(workshopId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read', 'memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(notificationId) && (isWorkshopMember(workshopId) || isAdmin());
+      }
+    }
+  }
+}

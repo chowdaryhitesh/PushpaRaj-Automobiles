@@ -1,0 +1,261 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private Google-authenticated user profile storing the active workshop sync code.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "displayName": { "type": "string", "description": "Display name from Google account." },
+        "email": { "type": "string", "description": "Private email address (owner-only read)." },
+        "activeWorkshopId": { "type": "string", "description": "Currently active workshop sync ID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "Workshop": {
+      "title": "Workshop",
+      "description": "Shared automobile workshop workspace synced across Admin, Receptionist, and Mechanic devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the workshop creator." },
+        "workshopName": { "type": "string", "description": "Workshop display name." },
+        "joinCode": { "type": "string", "description": "Shareable workshop code matching the document ID." },
+        "memberUids": { "type": "array", "description": "Bounded list (<= 25) of authorized Google UIDs." },
+        "settings": { "type": "object", "description": "Workshop GST, tolerance, and contact settings map." },
+        "staff": { "type": "array", "description": "Bounded list (<= 25) of staff role/PIN records." },
+        "suppliers": { "type": "array", "description": "Bounded list (<= 100) of spare parts suppliers." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["ownerId", "workshopName", "joinCode", "memberUids", "settings", "staff", "suppliers", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Workshop customer record scoped to workshop members.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "name", "phone", "createdAtMillis", "createdAt", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Customer vehicle linked to a customer record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "customerId": { "type": "string" },
+        "registrationNumber": { "type": "string" },
+        "model": { "type": "string" },
+        "brand": { "type": "string" },
+        "fuelType": { "type": "string" },
+        "color": { "type": "string" },
+        "odometer": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "customerId", "registrationNumber", "model", "createdAt", "updatedAt"]
+    },
+    "Job": {
+      "title": "Job",
+      "description": "Workshop job card tracking status, mechanic assignment, photos, estimates, and timeline.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "customerId": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "status": {
+          "type": "string",
+          "enum": ["ASSIGNED", "INSPECTION", "WAITING_FOR_APPROVAL", "REPAIR_IN_PROGRESS", "WAITING_FOR_PARTS", "REPAIR_COMPLETED", "READY_FOR_DELIVERY", "DELIVERED", "CANCELLED"]
+        },
+        "assignedMechanicId": { "type": "string" },
+        "complaintNotes": { "type": "string" },
+        "inspectionNotes": { "type": "string" },
+        "requireBeforeAfterPhotos": { "type": "boolean" },
+        "mechanicSubmittedCompletion": { "type": "boolean" },
+        "adminApprovedCompletion": { "type": "boolean" },
+        "photos": { "type": "array" },
+        "estimates": { "type": "array" },
+        "timeline": { "type": "array" },
+        "cancellationReason": { "type": "string" },
+        "cancelledByName": { "type": "string" },
+        "cancelledAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "customerId", "vehicleId", "createdAtMillis", "status", "complaintNotes", "inspectionNotes", "requireBeforeAfterPhotos", "mechanicSubmittedCompletion", "adminApprovedCompletion", "photos", "estimates", "timeline", "createdAt", "updatedAt"]
+    },
+    "InventoryPart": {
+      "title": "InventoryPart",
+      "description": "Spare part item tracked in workshop inventory.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "category": { "type": "string" },
+        "purchasePrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "availableStock": { "type": "integer" },
+        "minStockLevel": { "type": "integer" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "name", "code", "category", "purchasePrice", "sellingPrice", "availableStock", "minStockLevel", "supplierId", "supplierName", "createdAt", "updatedAt"]
+    },
+    "PartRequest": {
+      "title": "PartRequest",
+      "description": "Spare part request, approval, issuance, usage, and return record for a job.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "jobId": { "type": "string" },
+        "partId": { "type": "string" },
+        "partName": { "type": "string" },
+        "partCode": { "type": "string" },
+        "quantityRequested": { "type": "integer" },
+        "quantityIssued": { "type": "integer" },
+        "quantityUsed": { "type": "integer" },
+        "quantityReturned": { "type": "integer" },
+        "unitSellingPrice": { "type": "number" },
+        "unitPurchasePrice": { "type": "number" },
+        "status": { "type": "string", "enum": ["REQUESTED", "APPROVED", "ISSUED", "REJECTED"] },
+        "requestedByName": { "type": "string" },
+        "requestedAt": { "type": "integer" },
+        "approvedByName": { "type": "string" },
+        "issuedAt": { "type": "integer" },
+        "notes": { "type": "string" },
+        "customPart": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "jobId", "partId", "partName", "partCode", "quantityRequested", "quantityIssued", "quantityUsed", "quantityReturned", "unitSellingPrice", "unitPurchasePrice", "status", "requestedByName", "requestedAt", "notes", "customPart", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Inventory stock ledger entry for purchases, issuances, returns, and adjustments.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "partId": { "type": "string" },
+        "partName": { "type": "string" },
+        "type": { "type": "string", "enum": ["PURCHASE", "ISSUED_TO_JOB", "RETURNED_FROM_JOB", "ADJUSTMENT"] },
+        "quantityDelta": { "type": "integer" },
+        "jobId": { "type": "string" },
+        "note": { "type": "string" },
+        "timestamp": { "type": "integer" },
+        "actorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "partId", "partName", "type", "quantityDelta", "note", "timestamp", "actorName", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "GST invoice and payment history for a workshop job.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "jobId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "labourItems": { "type": "array" },
+        "partItems": { "type": "array" },
+        "additionalCharges": { "type": "number" },
+        "additionalChargesTaxable": { "type": "boolean" },
+        "discount": { "type": "number" },
+        "gstEnabled": { "type": "boolean" },
+        "gstType": { "type": "string", "enum": ["CGST_SGST", "IGST"] },
+        "gstPercent": { "type": "number" },
+        "taxableAmount": { "type": "number" },
+        "cgstAmount": { "type": "number" },
+        "sgstAmount": { "type": "number" },
+        "igstAmount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "payments": { "type": "array" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "jobId", "customerId", "vehicleId", "createdAtMillis", "labourItems", "partItems", "additionalCharges", "additionalChargesTaxable", "discount", "gstEnabled", "gstType", "gstPercent", "taxableAmount", "cgstAmount", "sgstAmount", "igstAmount", "grandTotal", "payments", "createdAt", "updatedAt"]
+    },
+    "WorkshopNotification": {
+      "title": "WorkshopNotification",
+      "description": "Role-targeted real-time notification synced across stakeholder devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "targetRole": { "type": "string", "enum": ["ADMIN", "RECEPTIONIST", "MECHANIC"] },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "jobId": { "type": "string" },
+        "timestamp": { "type": "integer" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "targetRole", "title", "message", "timestamp", "read", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private Google-authenticated user profile."
+    },
+    "/workshops/{workshopId}": {
+      "schema": { "$ref": "#/entities/Workshop" },
+      "description": "Shared workshop workspace with memberUids, settings, staff PINs, and suppliers."
+    },
+    "/workshops/{workshopId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Workshop customers synced across member devices."
+    },
+    "/workshops/{workshopId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Workshop vehicles synced across member devices."
+    },
+    "/workshops/{workshopId}/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/Job" },
+      "description": "Workshop job cards synced across member devices."
+    },
+    "/workshops/{workshopId}/inventory/{partId}": {
+      "schema": { "$ref": "#/entities/InventoryPart" },
+      "description": "Workshop spare-parts inventory synced across member devices."
+    },
+    "/workshops/{workshopId}/part_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PartRequest" },
+      "description": "Spare parts requests and Admin approvals synced across member devices."
+    },
+    "/workshops/{workshopId}/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Inventory stock movement ledger synced across member devices."
+    },
+    "/workshops/{workshopId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Workshop GST invoices and payments synced across member devices."
+    },
+    "/workshops/{workshopId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/WorkshopNotification" },
+      "description": "Role notifications synced across member devices."
+    }
+  }
+}

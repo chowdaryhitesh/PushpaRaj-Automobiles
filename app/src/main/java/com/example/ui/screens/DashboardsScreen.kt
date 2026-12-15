@@ -37,7 +37,7 @@ fun RoleDashboardScreen(
     onOpenPartRequests: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenInvoices: () -> Unit,
-    onSwitchRoleClick: (UserRole) -> Unit
+    onSwitchStaffClick: (String) -> Unit
 ) {
     val unreadNotifs = state.notifications.count { it.targetRole == currentUser.role && !it.isRead }
     var showRoleSwitcher by remember { mutableStateOf(false) }
@@ -158,25 +158,28 @@ fun RoleDashboardScreen(
     }
 
     if (showRoleSwitcher) {
+        val activeStaff = state.staff.filter { it.active }
         AlertDialog(
             onDismissRequest = { showRoleSwitcher = false },
             containerColor = PureWhite,
-            title = { Text("Switch Demo Role", style = MaterialTheme.typography.titleLarge, color = DeepNavy) },
+            title = { Text("Switch Staff Login", style = MaterialTheme.typography.titleLarge, color = DeepNavy) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Instantly explore permissions and workflows across all three workshop roles.",
+                        "Switch between Admin, Receptionist, or any of the 3 Mechanics.",
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateSecondary
                     )
                     Spacer(Modifier.height(4.dp))
-                    UserRole.entries.forEach { role ->
-                        val active = role == currentUser.role
-                        val samplePin = when (role) {
-                            UserRole.ADMIN -> "1234"
-                            UserRole.RECEPTIONIST -> "2345"
-                            UserRole.MECHANIC -> "3456"
-                        }
+                    activeStaff.forEach { staff ->
+                        val active = staff.id == currentUser.id
+                        val assignedCount = if (staff.role == UserRole.MECHANIC) {
+                            state.jobs.count {
+                                it.assignedMechanicId == staff.id &&
+                                    it.status != JobStatus.DELIVERED &&
+                                    it.status != JobStatus.CANCELLED
+                            }
+                        } else null
                         Surface(
                             color = if (active) MutedBlueSoft else SubtleSurface,
                             shape = RoundedCornerShape(12.dp),
@@ -185,18 +188,32 @@ fun RoleDashboardScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    onSwitchRoleClick(role)
+                                    onSwitchStaffClick(staff.id)
                                     showRoleSwitcher = false
                                 }
+                                .testTag("switch_staff_${staff.id}")
                         ) {
                             Row(
-                                modifier = Modifier.padding(14.dp),
+                                modifier = Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column {
-                                    Text(role.displayName, style = MaterialTheme.typography.titleMedium, color = DeepNavy)
-                                    Text("Demo PIN: $samplePin", style = MaterialTheme.typography.bodySmall, color = SlateSecondary)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(staff.name, style = MaterialTheme.typography.titleSmall, color = DeepNavy)
+                                    Text(
+                                        buildString {
+                                            append(staff.role.shortLabel)
+                                            append(" • PIN ")
+                                            append(staff.pin)
+                                            if (assignedCount != null) {
+                                                append(" • ")
+                                                append(assignedCount)
+                                                append(" active job(s)")
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SlateSecondary
+                                    )
                                 }
                                 if (active) {
                                     StatusPill("Active", DeepNavy, PureWhite)

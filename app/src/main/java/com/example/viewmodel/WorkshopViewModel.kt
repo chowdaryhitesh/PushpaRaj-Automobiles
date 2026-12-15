@@ -1,16 +1,20 @@
 package com.example.viewmodel
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.*
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 sealed class ActionResult {
@@ -18,12 +22,24 @@ sealed class ActionResult {
     data class Blocked(val reason: String) : ActionResult()
 }
 
-class WorkshopViewModel(
-    application: Application
-) : AndroidViewModel(application) {
+sealed interface CloudSyncStatus {
+    data object Loading : CloudSyncStatus
+    data class Live(val isFromCache: Boolean) : CloudSyncStatus
+    data class Error(val message: String) : CloudSyncStatus
+}
 
-    private val repository: WorkshopRepository =
-        WorkshopRepository(WorkshopDatabase.getInstance(application).snapshotDao())
+data class WorkshopSyncMeta(
+    val workshopId: String,
+    val joinCode: String,
+    val memberCount: Int = 1,
+    val status: CloudSyncStatus = CloudSyncStatus.Loading
+)
+
+class WorkshopViewModel(
+    private val repository: FirestoreWorkshopRepository,
+    val currentUserId: String,
+    val workshopId: String
+) : ViewModel() {
 
     private val _state = MutableStateFlow(WorkshopSeedData.createInitialState())
     val state: StateFlow<WorkshopState> = _state.asStateFlow()
@@ -34,22 +50,133 @@ class WorkshopViewModel(
     private val _isLoaded = MutableStateFlow(false)
     val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
+    private val _syncMeta = MutableStateFlow(
+        WorkshopSyncMeta(
+            workshopId = workshopId,
+            joinCode = workshopId,
+            memberCount = 1,
+            status = CloudSyncStatus.Loading
+        )
+    )
+    val syncMeta: StateFlow<WorkshopSyncMeta> = _syncMeta.asStateFlow()
+
     private val _feedback = MutableSharedFlow<ActionResult>(extraBufferCapacity = 8)
     val feedback: SharedFlow<ActionResult> = _feedback.asSharedFlow()
 
+    private var knownDocIds: KnownDocIds = KnownDocIds()
+    private var memberUids: List<String> = listOf(currentUserId)
+    private var lastBackfilledMemberSet: Set<String> = emptySet()
+    private val writeMutex = Mutex()
+
     init {
         viewModelScope.launch {
-            runCatching { repository.loadOrSeed() }
-                .onSuccess { loaded -> _state.value = loaded }
-            _isLoaded.value = true
+            repository.observeWorkshopState(workshopId, currentUserId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError != null) {
+                        handleFirestoreError(firestoreError, OperationType.LIST, "workshops/$workshopId")
+                        _syncMeta.value = _syncMeta.value.copy(
+                            status = CloudSyncStatus.Error(
+                                firestoreError.message ?: "Unable to sync workshop data from cloud."
+                            )
+                        )
+                        _isLoaded.value = true
+                    } else if (error is CancellationException) {
+                        throw error
+                    } else {
+                        handleFirestoreError(error, OperationType.LIST, "workshops/$workshopId")
+                        _syncMeta.value = _syncMeta.value.copy(
+                            status = CloudSyncStatus.Error(
+                                error.message ?: "Cloud sync interrupted."
+                            )
+                        )
+                        _isLoaded.value = true
+                    }
+                }
+                .collect { snapshot ->
+                    knownDocIds = snapshot.knownDocIds
+                    memberUids = snapshot.memberUids
+                    val normalizedStaff = WorkshopSeedData.ensureRequiredStaffRoster(snapshot.state.staff)
+                    val normalizedState = if (normalizedStaff != snapshot.state.staff) {
+                        snapshot.state.copy(staff = normalizedStaff)
+                    } else {
+                        snapshot.state
+                    }
+                    _state.value = normalizedState
+                    _syncMeta.value = WorkshopSyncMeta(
+                        workshopId = snapshot.workshopId,
+                        joinCode = snapshot.joinCode,
+                        memberCount = snapshot.memberUids.size,
+                        status = CloudSyncStatus.Live(isFromCache = snapshot.isFromCache)
+                    )
+                    _isLoaded.value = true
+
+                    // Sync upgraded 5-staff roster (1 Admin, 1 Receptionist, 3 Mechanics) once for existing workshops
+                    if (snapshot.workshopExists && normalizedStaff != snapshot.state.staff) {
+                        launch {
+                            writeMutex.withLock {
+                                repository.syncStateDiff(
+                                    workshopId = workshopId,
+                                    previous = snapshot.state,
+                                    next = normalizedState,
+                                    knownIds = knownDocIds,
+                                    memberUids = memberUids
+                                )
+                            }
+                        }
+                    }
+
+                    // Keep currently logged-in staff account details in sync if edited remotely
+                    val loggedIn = _currentUser.value
+                    if (loggedIn != null) {
+                        val updatedStaff = normalizedState.staff.find { it.id == loggedIn.id }
+                        if (updatedStaff != null && updatedStaff != loggedIn) {
+                            _currentUser.value = updatedStaff
+                        }
+                    }
+
+                    // If new devices joined this workshop, ensure all historical docs include their UID
+                    val currentSet = snapshot.memberUids.toSet()
+                    if (snapshot.workshopExists && currentSet.size > 1 && currentSet != lastBackfilledMemberSet) {
+                        lastBackfilledMemberSet = currentSet
+                        launch {
+                            repository.backfillMemberUids(workshopId, snapshot.memberUids)
+                        }
+                    }
+                }
         }
     }
 
     private fun updateState(transform: (WorkshopState) -> WorkshopState) {
-        val updated = transform(_state.value)
+        val previous = _state.value
+        val updated = transform(previous)
         _state.value = updated
         viewModelScope.launch {
-            repository.save(updated)
+            writeMutex.withLock {
+                val res = repository.syncStateDiff(
+                    workshopId = workshopId,
+                    previous = previous,
+                    next = updated,
+                    knownIds = knownDocIds,
+                    memberUids = memberUids
+                )
+                res.onSuccess {
+                    knownDocIds = KnownDocIds(
+                        customers = knownDocIds.customers + updated.customers.map { it.id },
+                        vehicles = knownDocIds.vehicles + updated.vehicles.map { it.id },
+                        jobs = knownDocIds.jobs + updated.jobs.map { it.id },
+                        inventory = knownDocIds.inventory + updated.inventory.map { it.id },
+                        partRequests = knownDocIds.partRequests + updated.partRequests.map { it.id },
+                        stockMovements = knownDocIds.stockMovements + updated.stockMovements.map { it.id },
+                        invoices = knownDocIds.invoices + updated.invoices.map { it.id },
+                        notifications = knownDocIds.notifications + updated.notifications.map { it.id }
+                    )
+                }.onFailure { err ->
+                    emitBlocked("Cloud sync failed: ${err.message ?: "Check internet connection."}")
+                }
+            }
         }
     }
 
@@ -74,6 +201,14 @@ class WorkshopViewModel(
             _currentUser.value = match
         }
         return match
+    }
+
+    fun switchToStaff(staffId: String) {
+        val match = _state.value.staff.firstOrNull { it.active && it.id == staffId }
+        if (match != null) {
+            _currentUser.value = match
+            emitSuccess("Switched to ${match.name} (${match.role.shortLabel})")
+        }
     }
 
     fun switchToRole(role: UserRole) {
@@ -1183,14 +1318,26 @@ class WorkshopViewModel(
     }
 
     fun resetDemoData() {
+        if (actorRole() != UserRole.ADMIN) {
+            emitBlocked("Only Admin can clear workshop data.")
+            return
+        }
         viewModelScope.launch {
-            val fresh = repository.resetToDemoData()
-            _state.value = fresh
-            val currentRole = _currentUser.value?.role
-            if (currentRole != null) {
-                _currentUser.value = fresh.staff.firstOrNull { it.role == currentRole }
+            writeMutex.withLock {
+                val res = repository.clearWorkshopData(workshopId)
+                res.onSuccess {
+                    knownDocIds = KnownDocIds()
+                    val fresh = WorkshopSeedData.createInitialState()
+                    _state.value = fresh
+                    val currentRole = _currentUser.value?.role
+                    if (currentRole != null) {
+                        _currentUser.value = fresh.staff.firstOrNull { it.role == currentRole }
+                    }
+                    emitSuccess("All workshop cloud data cleared. Fresh database ready.")
+                }.onFailure { err ->
+                    emitBlocked("Could not clear cloud data: ${err.message ?: "Try again."}")
+                }
             }
-            emitSuccess("All workshop data cleared. Fresh database ready.")
         }
     }
 
