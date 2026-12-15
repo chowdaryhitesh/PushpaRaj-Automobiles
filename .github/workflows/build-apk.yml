@@ -69,10 +69,11 @@ jobs:
         run: |
           RELEASE_NOTES="Latest automated Android APK build for **PushpaRaj Automobiles** (commit \`${GITHUB_SHA::7}\`).
 
-          ### How to Install
-          1. Download **PushpaRaj-Automobiles.apk** below on your Android phone.
-          2. Open the downloaded APK and allow installing apps from this source if prompted.
-          3. Sign in with default staff PINs: Admin \`1234\`, Receptionist \`2345\`, Mechanic \`3456\`."
+          ### How to Install & Sync Across Devices
+          1. Download **PushpaRaj-Automobiles.apk** below on each Android phone (install directly over any existing version).
+          2. Sign in with **Google** on each device.
+          3. Admin creates the workshop to get a **Workshop Sync Code** (found under **More**); Receptionist and Mechanics tap **Join Existing Workshop** and enter that code.
+          4. Sign in with default staff PINs: Admin \`1234\`, Receptionist \`2345\`, Mechanic 1 \`3456\`, Mechanic 2 \`4567\`, Mechanic 3 \`5678\`."
 
           if gh release view latest-apk >/dev/null 2>&1; then
             gh release upload latest-apk PushpaRaj-Automobiles.apk --clobber
