@@ -19,11 +19,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -67,21 +67,24 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          RELEASE_NOTES="Latest automated Android APK build for **PushpaRaj Automobiles** (commit \`${GITHUB_SHA::7}\`).
+          cat <<EOF > release_notes.md
+          Latest automated Android APK build for **PushpaRaj Automobiles** (commit \`${GITHUB_SHA::7}\`).
 
           ### How to Install & Sync Across Devices
           1. Download **PushpaRaj-Automobiles.apk** below on each Android phone (install directly over any existing version).
           2. Sign in with **Google** on each device.
           3. Admin creates the workshop to get a **Workshop Sync Code** (found under **More**); Receptionist and Mechanics tap **Join Existing Workshop** and enter that code.
-          4. Sign in with default staff PINs: Admin \`1234\`, Receptionist \`2345\`, Mechanic 1 \`3456\`, Mechanic 2 \`4567\`, Mechanic 3 \`5678\`."
+          4. Sign in with default staff PINs: Admin \`1234\`, Receptionist \`2345\`, Mechanic 1 \`3456\`, Mechanic 2 \`4567\`, Mechanic 3 \`5678\`.
+          EOF
+          sed -i 's/^          //' release_notes.md
 
           if gh release view latest-apk >/dev/null 2>&1; then
             gh release upload latest-apk PushpaRaj-Automobiles.apk --clobber
             gh release edit latest-apk \
               --title "PushpaRaj Automobiles — Latest Android APK" \
-              --notes "$RELEASE_NOTES"
+              --notes-file release_notes.md
           else
             gh release create latest-apk PushpaRaj-Automobiles.apk \
               --title "PushpaRaj Automobiles — Latest Android APK" \
-              --notes "$RELEASE_NOTES"
+              --notes-file release_notes.md
           fi
