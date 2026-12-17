@@ -55,11 +55,14 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if [ -f google-services.json ]; then
+              cp google-services.json app/google-services.json
+              echo "Copied google-services.json to app/google-services.json."
+            elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
               printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
               echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
             else
-              echo "::error::Missing app/google-services.json on GitHub. Copy app/google-services.json from AI Studio and save it in GitHub Repo Settings -> Secrets and variables -> Actions -> New repository secret named GOOGLE_SERVICES_JSON."
+              echo "::error::Missing app/google-services.json. Add GOOGLE_SERVICES_JSON secret or commit google-services.json."
               exit 1
             fi
           fi
