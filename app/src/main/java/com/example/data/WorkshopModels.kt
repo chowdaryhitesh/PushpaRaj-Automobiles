@@ -357,6 +357,6 @@ data class WorkshopState(
     val stockMovements: List<StockMovement>,
     val invoices: List<Invoice>,
     val notifications: List<WorkshopNotification>,
-    val nextJobSequence: Int = 110,
-    val nextInvoiceSequence: Int = 42
+    val nextJobSequence: Int = 101,
+    val nextInvoiceSequence: Int = 1
 )

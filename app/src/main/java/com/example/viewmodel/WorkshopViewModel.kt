@@ -15,7 +15,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.Calendar
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 sealed class ActionResult {
     data class Success(val message: String) : ActionResult()
@@ -63,10 +65,78 @@ class WorkshopViewModel(
     private val _feedback = MutableSharedFlow<ActionResult>(extraBufferCapacity = 8)
     val feedback: SharedFlow<ActionResult> = _feedback.asSharedFlow()
 
-    private var knownDocIds: KnownDocIds = KnownDocIds()
+    private val knownIdsLock = Any()
+    private val knownCustomers: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val knownVehicles: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val knownJobs: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val knownInventory: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val knownPartRequests: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val knownStockMovements: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val knownInvoices: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val knownNotifications: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    @Volatile
     private var memberUids: List<String> = listOf(currentUserId)
+    @Volatile
     private var lastBackfilledMemberSet: Set<String> = emptySet()
     private val writeMutex = Mutex()
+
+    private fun shortId(prefix: String): String =
+        "$prefix-${UUID.randomUUID().toString().replace("-", "").take(12)}"
+
+    private fun currentYear(): Int = Calendar.getInstance().get(Calendar.YEAR)
+
+    private fun snapshotKnownDocIds(): KnownDocIds = synchronized(knownIdsLock) {
+        KnownDocIds(
+            customers = knownCustomers.toSet(),
+            vehicles = knownVehicles.toSet(),
+            jobs = knownJobs.toSet(),
+            inventory = knownInventory.toSet(),
+            partRequests = knownPartRequests.toSet(),
+            stockMovements = knownStockMovements.toSet(),
+            invoices = knownInvoices.toSet(),
+            notifications = knownNotifications.toSet()
+        )
+    }
+
+    private fun replaceKnownDocIds(ids: KnownDocIds) {
+        synchronized(knownIdsLock) {
+            knownCustomers.clear(); knownCustomers.addAll(ids.customers)
+            knownVehicles.clear(); knownVehicles.addAll(ids.vehicles)
+            knownJobs.clear(); knownJobs.addAll(ids.jobs)
+            knownInventory.clear(); knownInventory.addAll(ids.inventory)
+            knownPartRequests.clear(); knownPartRequests.addAll(ids.partRequests)
+            knownStockMovements.clear(); knownStockMovements.addAll(ids.stockMovements)
+            knownInvoices.clear(); knownInvoices.addAll(ids.invoices)
+            knownNotifications.clear(); knownNotifications.addAll(ids.notifications)
+        }
+    }
+
+    private fun addKnownDocIds(state: WorkshopState) {
+        synchronized(knownIdsLock) {
+            knownCustomers.addAll(state.customers.map { it.id })
+            knownVehicles.addAll(state.vehicles.map { it.id })
+            knownJobs.addAll(state.jobs.map { it.id })
+            knownInventory.addAll(state.inventory.map { it.id })
+            knownPartRequests.addAll(state.partRequests.map { it.id })
+            knownStockMovements.addAll(state.stockMovements.map { it.id })
+            knownInvoices.addAll(state.invoices.map { it.id })
+            knownNotifications.addAll(state.notifications.map { it.id })
+        }
+    }
+
+    private fun clearKnownDocIds(preserveStockMovementIds: Set<String> = emptySet()) {
+        synchronized(knownIdsLock) {
+            knownCustomers.clear()
+            knownVehicles.clear()
+            knownJobs.clear()
+            knownInventory.clear()
+            knownPartRequests.clear()
+            knownStockMovements.clear()
+            knownStockMovements.addAll(preserveStockMovementIds)
+            knownInvoices.clear()
+            knownNotifications.clear()
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -96,7 +166,7 @@ class WorkshopViewModel(
                     }
                 }
                 .collect { snapshot ->
-                    knownDocIds = snapshot.knownDocIds
+                    replaceKnownDocIds(snapshot.knownDocIds)
                     memberUids = snapshot.memberUids
                     val normalizedStaff = WorkshopSeedData.ensureRequiredStaffRoster(snapshot.state.staff)
                     val normalizedState = if (normalizedStaff != snapshot.state.staff) {
@@ -121,7 +191,7 @@ class WorkshopViewModel(
                                     workshopId = workshopId,
                                     previous = snapshot.state,
                                     next = normalizedState,
-                                    knownIds = knownDocIds,
+                                    knownIds = snapshotKnownDocIds(),
                                     memberUids = memberUids
                                 )
                             }
@@ -159,20 +229,11 @@ class WorkshopViewModel(
                     workshopId = workshopId,
                     previous = previous,
                     next = updated,
-                    knownIds = knownDocIds,
+                    knownIds = snapshotKnownDocIds(),
                     memberUids = memberUids
                 )
                 res.onSuccess {
-                    knownDocIds = KnownDocIds(
-                        customers = knownDocIds.customers + updated.customers.map { it.id },
-                        vehicles = knownDocIds.vehicles + updated.vehicles.map { it.id },
-                        jobs = knownDocIds.jobs + updated.jobs.map { it.id },
-                        inventory = knownDocIds.inventory + updated.inventory.map { it.id },
-                        partRequests = knownDocIds.partRequests + updated.partRequests.map { it.id },
-                        stockMovements = knownDocIds.stockMovements + updated.stockMovements.map { it.id },
-                        invoices = knownDocIds.invoices + updated.invoices.map { it.id },
-                        notifications = knownDocIds.notifications + updated.notifications.map { it.id }
-                    )
+                    addKnownDocIds(updated)
                 }.onFailure { err ->
                     emitBlocked("Cloud sync failed: ${err.message ?: "Check internet connection."}")
                 }
@@ -255,12 +316,12 @@ class WorkshopViewModel(
             current.customers.find { it.id == existingCustomerId }?.copy(
                 name = customerName.trim(),
                 phone = customerPhone.trim()
-            ) ?: Customer("CUST-${UUID.randomUUID().toString().take(6)}", customerName.trim(), customerPhone.trim(), now)
+            ) ?: Customer("CUST-${UUID.randomUUID().toString().replace("-", "").take(12)}", customerName.trim(), customerPhone.trim(), now)
         } else {
             val matchedByPhone = if (customerPhone.isNotBlank()) {
                 current.customers.find { it.phone.filter { c -> c.isDigit() } == customerPhone.filter { c -> c.isDigit() } }
             } else null
-            matchedByPhone ?: Customer("CUST-${UUID.randomUUID().toString().take(6)}", customerName.trim(), customerPhone.trim(), now)
+            matchedByPhone ?: Customer("CUST-${UUID.randomUUID().toString().replace("-", "").take(12)}", customerName.trim(), customerPhone.trim(), now)
         }
 
         val updatedCustomers = if (current.customers.any { it.id == customer.id }) {
@@ -286,7 +347,7 @@ class WorkshopViewModel(
             )
         } else {
             Vehicle(
-                id = "VEH-${UUID.randomUUID().toString().take(6)}",
+                id = "VEH-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                 customerId = customer.id,
                 registrationNumber = normalizedReg,
                 model = model.trim(),
@@ -303,10 +364,10 @@ class WorkshopViewModel(
             listOf(vehicle) + current.vehicles
         }
 
-        val jobId = "JOB-2026-${current.nextJobSequence}"
+        val jobId = "JOB-${currentYear()}-${current.nextJobSequence}"
         val photos = draftPhotos.mapIndexed { idx, (cat, uri) ->
             JobPhoto(
-                id = "PH-${UUID.randomUUID().toString().take(6)}-$idx",
+                id = "PH-${UUID.randomUUID().toString().replace("-", "").take(12)}-$idx",
                 category = cat,
                 uri = uri,
                 uploadedBy = actor,
@@ -320,7 +381,7 @@ class WorkshopViewModel(
 
         val timeline = mutableListOf(
             JobTimelineEvent(
-                id = "TL-${UUID.randomUUID().toString().take(6)}",
+                id = "TL-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                 timestamp = now,
                 title = "Walk-in Job Created",
                 subtitle = "${vehicle.model} (${vehicle.registrationNumber}) checked in by $actor",
@@ -330,7 +391,7 @@ class WorkshopViewModel(
         if (mechanic != null) {
             timeline.add(
                 JobTimelineEvent(
-                    id = "TL-${UUID.randomUUID().toString().take(6)}",
+                    id = "TL-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                     timestamp = now + 500L,
                     title = "Mechanic Assigned",
                     subtitle = "Assigned to ${mechanic.name}",
@@ -355,7 +416,7 @@ class WorkshopViewModel(
 
         val newNotifications = mutableListOf(
             WorkshopNotification(
-                id = "N-${UUID.randomUUID().toString().take(6)}",
+                id = "N-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                 targetRole = UserRole.ADMIN,
                 title = "New Walk-in Job Created",
                 message = "$jobId • ${customer.name} (${vehicle.model} - ${vehicle.registrationNumber}).",
@@ -366,7 +427,7 @@ class WorkshopViewModel(
         if (mechanic != null) {
             newNotifications.add(
                 WorkshopNotification(
-                    id = "N-${UUID.randomUUID().toString().take(6)}",
+                    id = "N-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                     targetRole = UserRole.MECHANIC,
                     title = "New Job Assigned",
                     message = "$jobId (${vehicle.model}) assigned to ${mechanic.name}.",
@@ -415,7 +476,7 @@ class WorkshopViewModel(
                         j.copy(
                             assignedMechanicId = mechanicId,
                             timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
+                                id = "TL-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                                 timestamp = now,
                                 title = actionTitle,
                                 subtitle = "Manually assigned to ${mechanic.name}",
@@ -426,7 +487,7 @@ class WorkshopViewModel(
                 },
                 notifications = listOf(
                     WorkshopNotification(
-                        id = "N-${UUID.randomUUID().toString().take(6)}",
+                        id = "N-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                         targetRole = UserRole.MECHANIC,
                         title = actionTitle,
                         message = "$jobId has been assigned to ${mechanic.name}.",
@@ -434,7 +495,7 @@ class WorkshopViewModel(
                         timestamp = now
                     ),
                     WorkshopNotification(
-                        id = "N-${UUID.randomUUID().toString().take(6)}",
+                        id = "N-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                         targetRole = UserRole.RECEPTIONIST,
                         title = "Job Assignment Updated",
                         message = "$jobId assigned to ${mechanic.name}.",
@@ -456,7 +517,7 @@ class WorkshopViewModel(
 
         val now = System.currentTimeMillis()
         val photo = JobPhoto(
-            id = "PH-${UUID.randomUUID().toString().take(6)}",
+            id = "PH-${UUID.randomUUID().toString().replace("-", "").take(12)}",
             category = category,
             uri = uri,
             uploadedBy = actorName(),
@@ -471,7 +532,7 @@ class WorkshopViewModel(
                         j.copy(
                             photos = j.photos + photo,
                             timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
+                                id = "TL-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                                 timestamp = now,
                                 title = "${category.label} Photo Uploaded",
                                 subtitle = caption.ifBlank { "Added by ${actorName()}" },
@@ -571,7 +632,7 @@ class WorkshopViewModel(
                             status = JobStatus.WAITING_FOR_APPROVAL,
                             estimates = j.estimates + revision,
                             timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
+                                id = "TL-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                                 timestamp = now,
                                 title = eventTitle,
                                 subtitle = eventSub,
@@ -582,7 +643,7 @@ class WorkshopViewModel(
                 },
                 notifications = listOf(
                     WorkshopNotification(
-                        id = "N-${UUID.randomUUID().toString().take(6)}",
+                        id = "N-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                         targetRole = UserRole.RECEPTIONIST,
                         title = eventTitle,
                         message = "$jobId estimate of ${WorkshopCalculations.formatInr(calc.grandTotal)} ready to discuss with customer.",
@@ -598,12 +659,29 @@ class WorkshopViewModel(
 
     fun checkToleranceForExtraExpense(jobId: String, additionalExpenseAmount: Double): ToleranceCheckResult? {
         val job = _state.value.jobs.find { it.id == jobId } ?: return null
-        val approved = job.latestApprovedEstimate?.approvedAmount ?: return null
-        val proposed = approved + additionalExpenseAmount
+        val latestApproved = job.latestApprovedEstimate ?: return null
+        val baseApproved = latestApproved.approvedAmount ?: latestApproved.totalAmount
+        val candidateLabour = latestApproved.labourItems + LabourItem(
+            id = "PREVIEW-EXTRA",
+            description = "Proposed extra charge",
+            quantity = 1.0,
+            unitPrice = additionalExpenseAmount.coerceAtLeast(0.0),
+            taxApplicable = latestApproved.gstEnabled
+        )
+        val calc = WorkshopCalculations.calculateTaxAndTotals(
+            labourItems = candidateLabour,
+            partItems = latestApproved.partItems,
+            additionalCharges = latestApproved.additionalCharges,
+            additionalChargesTaxable = latestApproved.additionalChargesTaxable,
+            discount = 0.0,
+            gstEnabled = latestApproved.gstEnabled,
+            gstType = latestApproved.gstType,
+            gstPercent = latestApproved.gstPercent
+        )
         return WorkshopCalculations.checkAdditionalCostTolerance(
-            approvedAmount = approved,
+            approvedAmount = baseApproved,
             tolerancePercent = _state.value.settings.extraCostTolerancePercent,
-            proposedAmount = proposed
+            proposedAmount = calc.grandTotal
         )
     }
 
@@ -611,22 +689,15 @@ class WorkshopViewModel(
         if (actorRole() != UserRole.ADMIN) {
             return emitBlocked("Only Admin can record additional workshop charges.")
         }
+        if (amount <= 0.0 || amount.isNaN()) {
+            return emitBlocked("Additional charge amount must be greater than ₹0.")
+        }
         val job = _state.value.jobs.find { it.id == jobId } ?: return emitBlocked("Job not found.")
         val latestApproved = job.latestApprovedEstimate
             ?: return emitBlocked("No approved estimate found for this job.")
-        val check = WorkshopCalculations.checkAdditionalCostTolerance(
-            approvedAmount = latestApproved.approvedAmount ?: latestApproved.totalAmount,
-            tolerancePercent = _state.value.settings.extraCostTolerancePercent,
-            proposedAmount = (latestApproved.approvedAmount ?: latestApproved.totalAmount) + amount
-        )
-        if (check.isExceeded) {
-            return emitBlocked(
-                "Blocked: Proposed total (${WorkshopCalculations.formatInr(check.proposedAmount)}) exceeds the ${check.tolerancePercent.toInt()}% extra-cost tolerance limit of ${WorkshopCalculations.formatInr(check.maxPermittedAmount)}. Create a Revised Estimate for renewed customer approval."
-            )
-        }
-        val now = System.currentTimeMillis()
+        val baseApproved = latestApproved.approvedAmount ?: latestApproved.totalAmount
         val updatedLabour = latestApproved.labourItems + LabourItem(
-            id = "L-${UUID.randomUUID().toString().take(6)}",
+            id = shortId("L"),
             description = description.ifBlank { "Additional minor repair work" },
             quantity = 1.0,
             unitPrice = amount,
@@ -642,13 +713,26 @@ class WorkshopViewModel(
             gstType = latestApproved.gstType,
             gstPercent = latestApproved.gstPercent
         )
+        // Evaluate tolerance against the final post-GST grand total so tax cannot push charges past the approved cap.
+        val check = WorkshopCalculations.checkAdditionalCostTolerance(
+            approvedAmount = baseApproved,
+            tolerancePercent = _state.value.settings.extraCostTolerancePercent,
+            proposedAmount = calc.grandTotal
+        )
+        if (check.isExceeded) {
+            return emitBlocked(
+                "Blocked: Proposed post-GST total (${WorkshopCalculations.formatInr(check.proposedAmount, true)}) exceeds the ${check.tolerancePercent.toInt()}% extra-cost tolerance limit of ${WorkshopCalculations.formatInr(check.maxPermittedAmount, true)}. Create a Revised Estimate for renewed customer approval."
+            )
+        }
+        val now = System.currentTimeMillis()
         val updatedRevision = latestApproved.copy(
             labourItems = updatedLabour,
             taxableAmount = calc.taxableAmount,
             cgstAmount = calc.cgstAmount,
             sgstAmount = calc.sgstAmount,
             igstAmount = calc.igstAmount,
-            totalAmount = calc.grandTotal
+            totalAmount = calc.grandTotal,
+            approvedAmount = baseApproved
         )
         updateState { st ->
             st.copy(
@@ -657,10 +741,10 @@ class WorkshopViewModel(
                         j.copy(
                             estimates = j.estimates.map { if (it.id == latestApproved.id) updatedRevision else it },
                             timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
+                                id = shortId("TL"),
                                 timestamp = now,
                                 title = "Additional Charge Within Tolerance",
-                                subtitle = "+${WorkshopCalculations.formatInr(amount)} ($description) • Within ${check.tolerancePercent.toInt()}% limit",
+                                subtitle = "+${WorkshopCalculations.formatInr(amount)} ($description) • Post-GST total ${WorkshopCalculations.formatInr(calc.grandTotal, true)} within ${check.tolerancePercent.toInt()}% limit",
                                 actorName = actorName()
                             )
                         )
@@ -711,7 +795,7 @@ class WorkshopViewModel(
 
         val newNotifs = mutableListOf(
             WorkshopNotification(
-                id = "N-${UUID.randomUUID().toString().take(6)}",
+                id = "N-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                 targetRole = UserRole.ADMIN,
                 title = notifTitle,
                 message = "$jobId (v${latest.versionNumber}) marked ${decision.label} by ${actorName()}.",
@@ -722,7 +806,7 @@ class WorkshopViewModel(
         if (decision == ApprovalStatus.APPROVED) {
             newNotifs.add(
                 WorkshopNotification(
-                    id = "N-${UUID.randomUUID().toString().take(6)}",
+                    id = "N-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                     targetRole = UserRole.MECHANIC,
                     title = "Customer Approval Received",
                     message = "$jobId approved (${WorkshopCalculations.formatInr(latest.totalAmount)}). Repair work can begin.",
@@ -740,7 +824,7 @@ class WorkshopViewModel(
                             status = newStatus,
                             estimates = j.estimates.map { if (it.id == latest.id) updatedEstimate else it },
                             timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
+                                id = "TL-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                                 timestamp = now,
                                 title = "$notifTitle (v${latest.versionNumber})",
                                 subtitle = notes.ifBlank { "Decision recorded by ${actorName()}" },
@@ -803,7 +887,7 @@ class WorkshopViewModel(
                         j.copy(
                             status = targetStatus,
                             timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
+                                id = "TL-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                                 timestamp = now,
                                 title = "Status Updated to ${targetStatus.label}",
                                 subtitle = "Updated by ${actorName()}",
@@ -845,7 +929,7 @@ class WorkshopViewModel(
                             status = JobStatus.REPAIR_COMPLETED,
                             mechanicSubmittedCompletion = true,
                             timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
+                                id = "TL-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                                 timestamp = now,
                                 title = "Repair Completion Submitted",
                                 subtitle = "Submitted by ${actorName()} • Awaiting Admin QC approval",
@@ -856,7 +940,7 @@ class WorkshopViewModel(
                 },
                 notifications = listOf(
                     WorkshopNotification(
-                        id = "N-${UUID.randomUUID().toString().take(6)}",
+                        id = "N-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                         targetRole = UserRole.ADMIN,
                         title = "Repair Completion Submitted",
                         message = "${actorName()} completed $jobId. Review photos and approve for delivery.",
@@ -919,7 +1003,7 @@ class WorkshopViewModel(
                             cancelledByName = actorName(),
                             cancelledAt = now,
                             timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
+                                id = "TL-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                                 timestamp = now,
                                 title = "Job Cancelled",
                                 subtitle = "Reason: ${reason.trim()}",
@@ -1056,6 +1140,7 @@ class WorkshopViewModel(
                 state = _state.value,
                 requestId = requestId,
                 returnQuantity = returnQuantity,
+                actorRole = actorRole(),
                 actorName = actorName()
             )
         )
@@ -1076,8 +1161,11 @@ class WorkshopViewModel(
         if (name.isBlank() || code.isBlank()) return emitBlocked("Part name and code are required.")
         if (purchasePrice < 0 || sellingPrice < 0) return emitBlocked("Prices must be valid positive numbers.")
 
-        val supplier = _state.value.suppliers.find { it.id == supplierId } ?: _state.value.suppliers.firstOrNull()
-        val id = existingId ?: "PRT-${UUID.randomUUID().toString().take(6)}"
+        val currentState = _state.value
+        val supplier = currentState.suppliers.find { it.id == supplierId } ?: currentState.suppliers.firstOrNull()
+        val id = existingId ?: shortId("PRT")
+        val previousPart = existingId?.let { targetId -> currentState.inventory.find { it.id == targetId } }
+        val clampedStock = availableStock.coerceAtLeast(0)
         val part = InventoryPart(
             id = id,
             name = name.trim(),
@@ -1085,16 +1173,37 @@ class WorkshopViewModel(
             category = category.trim().ifBlank { "General" },
             purchasePrice = purchasePrice,
             sellingPrice = sellingPrice,
-            availableStock = availableStock.coerceAtLeast(0),
+            availableStock = clampedStock,
             minStockLevel = minStockLevel.coerceAtLeast(0),
             supplierId = supplier?.id ?: "",
             supplierName = supplier?.name ?: "Direct"
         )
 
+        val stockDelta = if (previousPart != null) clampedStock - previousPart.availableStock else clampedStock
+        val now = System.currentTimeMillis()
+        val adjustmentMovement = if (stockDelta != 0) {
+            StockMovement(
+                id = shortId("SM"),
+                partId = part.id,
+                partName = part.name,
+                type = StockMovementType.ADJUSTMENT,
+                quantityDelta = stockDelta,
+                jobId = null,
+                note = if (previousPart != null) {
+                    "Stock adjusted via inventory edit (${previousPart.availableStock} -> $clampedStock)"
+                } else {
+                    "Initial stock added via inventory"
+                },
+                timestamp = now,
+                actorName = actorName()
+            )
+        } else null
+
         updateState { st ->
             val exists = st.inventory.any { it.id == id }
             st.copy(
-                inventory = if (exists) st.inventory.map { if (it.id == id) part else it } else listOf(part) + st.inventory
+                inventory = if (exists) st.inventory.map { if (it.id == id) part else it } else listOf(part) + st.inventory,
+                stockMovements = if (adjustmentMovement != null) listOf(adjustmentMovement) + st.stockMovements else st.stockMovements
             )
         }
         emitSuccess(if (existingId != null) "${part.name} updated." else "${part.name} added to inventory.")
@@ -1105,13 +1214,14 @@ class WorkshopViewModel(
         if (actorRole() != UserRole.ADMIN) return emitBlocked("Only Admin can record purchases or stock adjustments.")
         val part = _state.value.inventory.find { it.id == partId } ?: return emitBlocked("Part not found.")
         val newStock = (part.availableStock + delta).coerceAtLeast(0)
+        val actualDelta = newStock - part.availableStock
         val now = System.currentTimeMillis()
         val movement = StockMovement(
-            id = "SM-${UUID.randomUUID().toString().take(6)}",
+            id = shortId("SM"),
             partId = part.id,
             partName = part.name,
             type = type,
-            quantityDelta = delta,
+            quantityDelta = actualDelta,
             jobId = null,
             note = note.trim().ifBlank { type.label },
             timestamp = now,
@@ -1123,14 +1233,15 @@ class WorkshopViewModel(
                 stockMovements = listOf(movement) + st.stockMovements
             )
         }
-        emitSuccess("${type.label} recorded for ${part.name}. New stock: $newStock.")
+        val deltaLabel = if (actualDelta >= 0) "+$actualDelta" else "$actualDelta"
+        emitSuccess("${type.label} recorded for ${part.name} ($deltaLabel). New stock: $newStock.")
         return ActionResult.Success("Recorded")
     }
 
     fun addSupplier(name: String, phone: String, city: String): ActionResult {
         if (actorRole() != UserRole.ADMIN) return emitBlocked("Only Admin can add suppliers.")
         if (name.isBlank()) return emitBlocked("Supplier name is required.")
-        val sup = Supplier("SUP-${UUID.randomUUID().toString().take(6)}", name.trim(), phone.trim(), city.trim())
+        val sup = Supplier("SUP-${UUID.randomUUID().toString().replace("-", "").take(12)}", name.trim(), phone.trim(), city.trim())
         updateState { it.copy(suppliers = listOf(sup) + it.suppliers) }
         emitSuccess("Supplier ${sup.name} added.")
         return ActionResult.Success("Added")
@@ -1160,6 +1271,18 @@ class WorkshopViewModel(
             emitBlocked("Cannot generate invoice for a missing or cancelled job.")
             return null
         }
+        if (!job.hasCustomerApproval) {
+            emitBlocked("Customer approval on the latest estimate is required before generating an invoice.")
+            return null
+        }
+        if (gstPercent.isNaN() || gstPercent !in 0.0..100.0) {
+            emitBlocked("GST percentage must be between 0% and 100%.")
+            return null
+        }
+        if (additionalCharges < 0.0 || discount < 0.0) {
+            emitBlocked("Additional charges and discount must be non-negative.")
+            return null
+        }
 
         val calc = WorkshopCalculations.calculateTaxAndTotals(
             labourItems = labourItems,
@@ -1174,7 +1297,7 @@ class WorkshopViewModel(
 
         val existing = current.invoices.find { it.jobId == jobId }
         val now = System.currentTimeMillis()
-        val invoiceId = existing?.id ?: "INV-2026-${current.nextInvoiceSequence.toString().padStart(4, '0')}"
+        val invoiceId = existing?.id ?: "INV-${currentYear()}-${current.nextInvoiceSequence.toString().padStart(4, '0')}"
 
         val invoice = Invoice(
             id = invoiceId,
@@ -1209,7 +1332,7 @@ class WorkshopViewModel(
                     if (j.id == jobId) {
                         j.copy(
                             timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
+                                id = "TL-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                                 timestamp = now,
                                 title = "Invoice $invoiceId Generated",
                                 subtitle = "Grand Total: ${WorkshopCalculations.formatInr(invoice.grandTotal, true)}",
@@ -1236,13 +1359,13 @@ class WorkshopViewModel(
         }
         if (amount <= 0.0) return emitBlocked("Enter a valid payment amount greater than ₹0.")
         val inv = _state.value.invoices.find { it.id == invoiceId } ?: return emitBlocked("Invoice not found.")
-        if (amount > inv.outstandingBalance + 1.0) {
+        if (amount > inv.outstandingBalance + 0.01) {
             return emitBlocked("Payment exceeds outstanding balance of ${WorkshopCalculations.formatInr(inv.outstandingBalance, true)}.")
         }
 
         val now = System.currentTimeMillis()
         val entry = PaymentEntry(
-            id = "PAY-${UUID.randomUUID().toString().take(6)}",
+            id = "PAY-${UUID.randomUUID().toString().replace("-", "").take(12)}",
             amount = WorkshopCalculations.round2(amount),
             method = method,
             dateMillis = now,
@@ -1260,7 +1383,7 @@ class WorkshopViewModel(
                     if (j.id == inv.jobId) {
                         j.copy(
                             timeline = j.timeline + JobTimelineEvent(
-                                id = "TL-${UUID.randomUUID().toString().take(6)}",
+                                id = "TL-${UUID.randomUUID().toString().replace("-", "").take(12)}",
                                 timestamp = now,
                                 title = "Payment Recorded (${method.label})",
                                 subtitle = "${WorkshopCalculations.formatInr(amount, true)}${if (isAdvance) " (Advance)" else ""} • ${referenceNote.ifBlank { "Recorded by ${actorName()}" }}",
@@ -1292,7 +1415,7 @@ class WorkshopViewModel(
         val duplicatePin = _state.value.staff.any { it.pin == pin && it.id != existingId && it.active }
         if (duplicatePin) return emitBlocked("PIN $pin is already assigned to another staff member.")
 
-        val id = existingId ?: "STF-${UUID.randomUUID().toString().take(6)}"
+        val id = existingId ?: "STF-${UUID.randomUUID().toString().replace("-", "").take(12)}"
         val account = StaffAccount(id = id, name = name.trim(), role = role, pin = pin, phone = phone.trim(), active = true)
         updateState { st ->
             val exists = st.staff.any { it.id == id }
@@ -1301,7 +1424,7 @@ class WorkshopViewModel(
         if (_currentUser.value?.id == id) {
             _currentUser.value = account
         }
-        emitSuccess("Staff account ${account.name} saved (PIN: $pin).")
+        emitSuccess("Staff account ${account.name} saved.")
         return ActionResult.Success("Saved")
     }
 
@@ -1326,14 +1449,15 @@ class WorkshopViewModel(
             writeMutex.withLock {
                 val res = repository.clearWorkshopData(workshopId)
                 res.onSuccess {
-                    knownDocIds = KnownDocIds()
-                    val fresh = WorkshopSeedData.createInitialState()
+                    val preservedMovements = _state.value.stockMovements
+                    clearKnownDocIds(preservedMovements.map { it.id }.toSet())
+                    val fresh = WorkshopSeedData.createInitialState().copy(stockMovements = preservedMovements)
                     _state.value = fresh
                     val currentRole = _currentUser.value?.role
                     if (currentRole != null) {
                         _currentUser.value = fresh.staff.firstOrNull { it.role == currentRole }
                     }
-                    emitSuccess("All workshop cloud data cleared. Fresh database ready.")
+                    emitSuccess("Workshop operational cloud data cleared. Append-only stock audit logs retained.")
                 }.onFailure { err ->
                     emitBlocked("Could not clear cloud data: ${err.message ?: "Try again."}")
                 }

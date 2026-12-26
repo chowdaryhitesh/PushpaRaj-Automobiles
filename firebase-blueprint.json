@@ -23,13 +23,14 @@
         "workshopName": { "type": "string", "description": "Workshop display name." },
         "joinCode": { "type": "string", "description": "Shareable workshop code matching the document ID." },
         "memberUids": { "type": "array", "description": "Bounded list (<= 25) of authorized Google UIDs." },
+        "memberRoles": { "type": "object", "description": "Map of UID to workshop role (ADMIN, RECEPTIONIST, MECHANIC, or MEMBER). Creator is initialized as ADMIN; joiners receive least-privilege MEMBER." },
         "settings": { "type": "object", "description": "Workshop GST, tolerance, and contact settings map." },
         "staff": { "type": "array", "description": "Bounded list (<= 25) of staff role/PIN records." },
         "suppliers": { "type": "array", "description": "Bounded list (<= 100) of spare parts suppliers." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
-      "required": ["ownerId", "workshopName", "joinCode", "memberUids", "settings", "staff", "suppliers", "createdAt", "updatedAt"]
+      "required": ["ownerId", "workshopName", "joinCode", "memberUids", "memberRoles", "settings", "staff", "suppliers", "createdAt", "updatedAt"]
     },
     "Customer": {
       "title": "Customer",
@@ -191,6 +192,7 @@
         "igstAmount": { "type": "number" },
         "grandTotal": { "type": "number" },
         "payments": { "type": "array" },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PARTIALLY_PAID", "PAID"] },
         "notes": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

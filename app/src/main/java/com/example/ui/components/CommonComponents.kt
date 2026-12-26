@@ -837,16 +837,18 @@ fun CleanBarChart(
             }
 
             entries.forEachIndexed { idx, item ->
-                val ratio = (item.value / maxVal).toFloat().coerceIn(0.04f, 1f)
-                val barHeight = size.height * ratio
-                val left = idx * slotWidth + (slotWidth - barWidth) / 2f
-                val top = size.height - barHeight
-                drawRoundRect(
-                    color = if (item.highlight) highlightColor else barColor,
-                    topLeft = Offset(left, top),
-                    size = Size(barWidth, barHeight),
-                    cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-                )
+                if (item.value > 0.0) {
+                    val ratio = (item.value / maxVal).toFloat().coerceIn(0.04f, 1f)
+                    val barHeight = size.height * ratio
+                    val left = idx * slotWidth + (slotWidth - barWidth) / 2f
+                    val top = size.height - barHeight
+                    drawRoundRect(
+                        color = if (item.highlight) highlightColor else barColor,
+                        topLeft = Offset(left, top),
+                        size = Size(barWidth, barHeight),
+                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                    )
+                }
             }
         }
         Spacer(Modifier.height(6.dp))

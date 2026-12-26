@@ -406,7 +406,7 @@ private fun StaffLoginTile(
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "PIN ${staff.pin}",
+                text = staff.role.shortLabel,
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                 color = MutedSteelBlue
             )

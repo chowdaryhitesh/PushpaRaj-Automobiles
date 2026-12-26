@@ -58,7 +58,7 @@ object FirestoreWorkshopMappers {
     )
 
     fun mapToSettings(map: Map<*, *>?): Triple<WorkshopSettings, Int, Int> {
-        if (map == null) return Triple(WorkshopSettings(), 110, 42)
+        if (map == null) return Triple(WorkshopSettings(), 101, 1)
         val settings = WorkshopSettings(
             workshopName = map.str("workshopName", "PushpaRaj Automobiles"),
             workshopAddress = map.str("workshopAddress", "Plot 42, Jubilee Hills Road, Hyderabad, Telangana 500033"),
@@ -71,8 +71,8 @@ object FirestoreWorkshopMappers {
         )
         return Triple(
             settings,
-            map.intVal("nextJobSequence", 110),
-            map.intVal("nextInvoiceSequence", 42)
+            map.intVal("nextJobSequence", 101),
+            map.intVal("nextInvoiceSequence", 1)
         )
     }
 
@@ -562,6 +562,7 @@ object FirestoreWorkshopMappers {
         "igstAmount" to inv.igstAmount.coerceAtLeast(0.0),
         "grandTotal" to inv.grandTotal.coerceAtLeast(0.0),
         "payments" to inv.payments.take(50).map(::paymentToMap),
+        "paymentStatus" to inv.paymentStatus.name,
         "notes" to inv.notes.take(500),
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
@@ -582,6 +583,7 @@ object FirestoreWorkshopMappers {
         "igstAmount" to inv.igstAmount.coerceAtLeast(0.0),
         "grandTotal" to inv.grandTotal.coerceAtLeast(0.0),
         "payments" to inv.payments.take(50).map(::paymentToMap),
+        "paymentStatus" to inv.paymentStatus.name,
         "notes" to inv.notes.take(500),
         "memberUids" to memberUids,
         "updatedAt" to FieldValue.serverTimestamp()

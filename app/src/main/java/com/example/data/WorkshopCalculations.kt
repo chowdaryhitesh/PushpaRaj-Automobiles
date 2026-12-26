@@ -1,6 +1,5 @@
 package com.example.data
 
-import java.text.DecimalFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -136,6 +135,8 @@ object WorkshopCalculations {
                 val unitPurchase = if (item.unitPurchasePrice > 0.0) {
                     item.unitPurchasePrice
                 } else {
+                    // Fallback heuristic (65% of selling price) when a custom/legacy invoice part lacks a recorded purchase cost.
+                    // Preserved for gross-profit estimation compatibility; record unitPurchasePrice on parts for exact COGS.
                     state.inventory.find { it.id == item.partId }?.purchasePrice ?: (item.unitSellingPrice * 0.65)
                 }
                 unitPurchase * item.quantity
@@ -158,10 +159,10 @@ object WorkshopCalculations {
     fun round2(value: Double): Double = (value * 100.0).roundToLong() / 100.0
 
     fun formatInr(amount: Double, showDecimals: Boolean = false): String {
-        val negative = amount < 0
-        val absVal = kotlin.math.abs(amount)
-        val integerPart = absVal.toLong()
-        val decimalPart = ((absVal - integerPart) * 100).roundToLong()
+        val totalPaise = (kotlin.math.abs(amount) * 100.0).roundToLong()
+        val negative = amount < 0.0 && totalPaise > 0L
+        val integerPart = totalPaise / 100L
+        val decimalPart = totalPaise % 100L
 
         val str = integerPart.toString()
         val grouped = if (str.length <= 3) {
@@ -175,7 +176,7 @@ object WorkshopCalculations {
 
         val sign = if (negative) "-" else ""
         return if (showDecimals || decimalPart > 0L) {
-            val decFmt = DecimalFormat("00").format(decimalPart)
+            val decFmt = decimalPart.toString().padStart(2, '0')
             "${sign}₹$grouped.$decFmt"
         } else {
             "${sign}₹$grouped"

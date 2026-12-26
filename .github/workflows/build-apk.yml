@@ -5,15 +5,26 @@ on:
     branches:
       - main
       - master
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-apk:
-    name: Build & Publish Android APK
+    name: Test, Lint & Assemble Debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -35,10 +46,14 @@ jobs:
           fi
 
       - name: Prepare debug signing keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+          else
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not configured. Generating an ephemeral debug keystore — APKs signed with different ephemeral keys cannot upgrade in-place on devices."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -50,27 +65,26 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Prepare Firebase config (google-services.json)
+      - name: Prepare and validate Firebase config (google-services.json)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -f app/google-services.json ]; then
-            if [ -f google-services.json ]; then
-              cp google-services.json app/google-services.json
-              echo "Copied google-services.json to app/google-services.json."
-            elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
               printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
               echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
             else
-              echo "::error::Missing app/google-services.json. Add GOOGLE_SERVICES_JSON secret or commit google-services.json."
+              echo "::error::Missing GOOGLE_SERVICES_JSON repository secret required to generate app/google-services.json."
               exit 1
             fi
           fi
+          python3 -m json.tool app/google-services.json > /dev/null
+          echo "Validated app/google-services.json syntax."
 
-      - name: Run unit tests and assemble Debug APK
+      - name: Run unit tests, Android Lint, and assemble Debug APK
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --tests "com.example.WorkshopDomainUnitTest" :app:assembleDebug --stacktrace
+          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk PushpaRaj-Automobiles.apk
 
       - name: Upload APK artifact
@@ -80,6 +94,31 @@ jobs:
           path: PushpaRaj-Automobiles.apk
           retention-days: 30
 
+      - name: Upload Lint report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-report
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+          retention-days: 14
+
+  publish-release:
+    name: Publish Latest APK Release
+    needs: build-apk
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PushpaRaj-Automobiles-APK
+          path: .
+
       - name: Publish latest APK release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -88,10 +127,12 @@ jobs:
           Latest automated Android APK build for **PushpaRaj Automobiles** (commit \`${GITHUB_SHA::7}\`).
 
           ### How to Install & Sync Across Devices
-          1. Download **PushpaRaj-Automobiles.apk** below on each Android phone (install directly over any existing version).
+          1. Download **PushpaRaj-Automobiles.apk** below on each Android device.
           2. Sign in with **Google** on each device.
-          3. Admin creates the workshop to get a **Workshop Sync Code** (found under **More**); Receptionist and Mechanics tap **Join Existing Workshop** and enter that code.
-          4. Sign in with default staff PINs: Admin \`1234\`, Receptionist \`2345\`, Mechanic 1 \`3456\`, Mechanic 2 \`4567\`, Mechanic 3 \`5678\`.
+          3. Admin creates the workshop to generate a **Workshop Sync Code** (shown under **More**); Receptionist and Mechanics tap **Join Existing Workshop** and enter that code.
+          4. Obtain your staff PIN privately from the workshop Admin (staff PINs are intentionally omitted from public release notes).
+
+          > **Signing note:** In-place upgrades require the repository's \`DEBUG_KEYSTORE_BASE64\` secret to stay consistent across builds.
           EOF
           sed -i 's/^          //' release_notes.md
 

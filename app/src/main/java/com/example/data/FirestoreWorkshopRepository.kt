@@ -7,6 +7,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
@@ -15,7 +16,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
-import kotlin.random.Random
+import java.security.SecureRandom
 
 data class UserProfileDoc(
     val userId: String,
@@ -64,6 +65,14 @@ class FirestoreWorkshopRepository(
         ),
         auth = Firebase.auth
     )
+
+    companion object {
+        private const val JOIN_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        private const val JOIN_CODE_SUFFIX_LENGTH = 8
+        private const val MAX_STAFF_COUNT = 25
+        private const val MAX_SUPPLIERS_COUNT = 100
+        private val secureRandom = SecureRandom()
+    }
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
@@ -172,8 +181,9 @@ class FirestoreWorkshopRepository(
         val seed = WorkshopSeedData.createInitialState()
         val settings = seed.settings.copy(workshopName = cleanName)
 
-        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        val codeSuffix = (1..4).map { chars[Random.nextInt(chars.length)] }.joinToString("")
+        val codeSuffix = (1..JOIN_CODE_SUFFIX_LENGTH)
+            .map { JOIN_CODE_CHARS[secureRandom.nextInt(JOIN_CODE_CHARS.length)] }
+            .joinToString("")
         val workshopId = "PRA-$codeSuffix"
         val path = "workshops/$workshopId"
 
@@ -183,12 +193,13 @@ class FirestoreWorkshopRepository(
                 "workshopName" to cleanName,
                 "joinCode" to workshopId,
                 "memberUids" to listOf(uid),
+                "memberRoles" to mapOf(uid to "ADMIN"),
                 "settings" to FirestoreWorkshopMappers.settingsToMap(
                     settings = settings,
                     nextJobSeq = seed.nextJobSequence,
                     nextInvoiceSeq = seed.nextInvoiceSequence
                 ),
-                "staff" to seed.staff.map(FirestoreWorkshopMappers::staffToMap),
+                "staff" to seed.staff.take(MAX_STAFF_COUNT).map(FirestoreWorkshopMappers::staffToMap),
                 "suppliers" to emptyList<Map<String, Any>>(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -216,11 +227,11 @@ class FirestoreWorkshopRepository(
         }
         val path = "workshops/$normalized"
         return try {
+            // Assign least-privilege MEMBER role on join; workshop owner/ADMIN can promote in memberRoles.
             workshopDoc(normalized).update(
-                mapOf(
-                    "memberUids" to FieldValue.arrayUnion(uid),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                "memberUids", FieldValue.arrayUnion(uid),
+                FieldPath.of("memberRoles", uid), "MEMBER",
+                "updatedAt", FieldValue.serverTimestamp()
             ).await()
             setActiveWorkshop(uid, normalized)
             Result.success(normalized)
@@ -382,8 +393,8 @@ class FirestoreWorkshopRepository(
         }
 
         return combine(rootFlow, coreFlow, workflowFlow) { root, core, wf ->
-            val maxJobNum = core.jobs.mapNotNull { it.id.substringAfterLast("-").toIntOrNull() }.maxOrNull() ?: 109
-            val maxInvNum = wf.invoices.mapNotNull { it.id.substringAfterLast("-").toIntOrNull() }.maxOrNull() ?: 41
+            val maxJobNum = core.jobs.mapNotNull { it.id.substringAfterLast("-").toIntOrNull() }.maxOrNull() ?: 100
+            val maxInvNum = wf.invoices.mapNotNull { it.id.substringAfterLast("-").toIntOrNull() }.maxOrNull() ?: 0
 
             val state = WorkshopState(
                 settings = root.settings,
@@ -478,8 +489,8 @@ class FirestoreWorkshopRepository(
                             next.nextJobSequence,
                             next.nextInvoiceSequence
                         ),
-                        "staff" to next.staff.map(FirestoreWorkshopMappers::staffToMap),
-                        "suppliers" to next.suppliers.map(FirestoreWorkshopMappers::supplierToMap),
+                        "staff" to next.staff.take(MAX_STAFF_COUNT).map(FirestoreWorkshopMappers::staffToMap),
+                        "suppliers" to next.suppliers.take(MAX_SUPPLIERS_COUNT).map(FirestoreWorkshopMappers::supplierToMap),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -668,9 +679,10 @@ class FirestoreWorkshopRepository(
             return Result.failure(e)
         }
         val rootRef = workshopDoc(workshopId)
+        // stock_movements is intentionally excluded because firestore.rules enforces an append-only audit ledger.
         val subcollections = listOf(
             "customers", "vehicles", "jobs", "inventory",
-            "part_requests", "stock_movements", "invoices", "notifications"
+            "part_requests", "invoices", "notifications"
         )
         return try {
             val ops = mutableListOf<BatchOp>()
@@ -694,7 +706,7 @@ class FirestoreWorkshopRepository(
                             fresh.nextJobSequence,
                             fresh.nextInvoiceSequence
                         ),
-                        "staff" to fresh.staff.map(FirestoreWorkshopMappers::staffToMap),
+                        "staff" to fresh.staff.take(MAX_STAFF_COUNT).map(FirestoreWorkshopMappers::staffToMap),
                         "suppliers" to emptyList<Map<String, Any>>(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )

@@ -41,12 +41,17 @@ fun ReportsScreen(
     var selectedReport by remember { mutableStateOf(ReportType.DAILY_BUSINESS) }
     var dateRange by remember { mutableStateOf(DateRangeFilter.THIS_MONTH) }
 
-    val now = remember { System.currentTimeMillis() }
+    val now = remember(dateRange) { System.currentTimeMillis() }
     val cutoff = dateRange.daysBack?.let { now - it * 86_400_000L } ?: 0L
 
     val filteredJobs = remember(state.jobs, cutoff) { state.jobs.filter { it.createdAt >= cutoff } }
     val filteredInvoices = remember(state.invoices, cutoff) { state.invoices.filter { it.createdAt >= cutoff } }
-    val overview = remember(state.invoices, state.inventory) { WorkshopCalculations.calculateBusinessOverview(state) }
+    val overview = remember(filteredInvoices, state.inventory, now) {
+        WorkshopCalculations.calculateBusinessOverview(
+            state = state.copy(invoices = filteredInvoices),
+            nowMillis = now
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -169,9 +174,11 @@ fun ReportsScreen(
                 ReportType.MONTHLY_REVENUE -> {
                     val monthlyPartsCost = overview.sparePartsPurchaseCost
                     val monthlyGross = overview.estimatedGrossProfit
+                    val rangeBilled = filteredInvoices.sumOf { it.grandTotal }
+                    val rangeCollected = filteredInvoices.flatMap { it.payments }.sumOf { it.amount }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            KpiTile("Monthly Revenue", WorkshopCalculations.formatInr(overview.monthlyRevenue), Icons.Default.TrendingUp, DeepNavy, MutedBlueSoft, modifier = Modifier.weight(1f))
+                            KpiTile("Revenue (${dateRange.label})", WorkshopCalculations.formatInr(rangeCollected), Icons.Default.TrendingUp, DeepNavy, MutedBlueSoft, modifier = Modifier.weight(1f))
                             KpiTile("Est. Gross Profit", WorkshopCalculations.formatInr(monthlyGross), Icons.Default.Savings, SoftGreen, SoftGreenBg, modifier = Modifier.weight(1f))
                         }
                     }
@@ -206,7 +213,7 @@ fun ReportsScreen(
                         SectionCard {
                             Text("Gross Margin Summary", style = MaterialTheme.typography.titleMedium, color = DeepNavy)
                             Spacer(Modifier.height(8.dp))
-                            MoneyRow("Total Billed Invoices", state.invoices.sumOf { it.grandTotal })
+                            MoneyRow("Total Billed Invoices", rangeBilled)
                             MoneyRow("Spare-Parts Purchase Cost", monthlyPartsCost)
                             HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = BorderHairline)
                             MoneyRow("Estimated Gross Profit", monthlyGross, highlight = true)
@@ -277,7 +284,7 @@ fun ReportsScreen(
                             CleanBarChart(
                                 entries = mechanics.map { m ->
                                     val total = filteredJobs.count { it.assignedMechanicId == m.id && it.status != JobStatus.CANCELLED }
-                                    BarChartEntry(m.name.split(" ").first(), total.toDouble().coerceAtLeast(0.5), highlight = true)
+                                    BarChartEntry(m.name.split(" ").first(), total.toDouble(), highlight = total > 0)
                                 },
                                 height = 130.dp
                             )
