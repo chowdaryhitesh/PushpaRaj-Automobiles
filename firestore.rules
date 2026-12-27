@@ -30,8 +30,8 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email == 'chowdaryhitesh8@gmail.com' && request.auth.token.email_verified == true)
+        request.auth.token.get('admin', false) == true ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
@@ -43,10 +43,53 @@ service cloud.firestore {
       return listVal is list && listVal.size() >= 1 && listVal.size() <= 25 && listVal[0] is string;
     }
 
+    function workshopData(workshopId) {
+      return get(/databases/$(database)/documents/workshops/$(workshopId)).data;
+    }
+
     function isWorkshopMember(workshopId) {
       return isSignedIn() &&
         exists(/databases/$(database)/documents/workshops/$(workshopId)) &&
-        (request.auth.uid in get(/databases/$(database)/documents/workshops/$(workshopId)).data.memberUids);
+        (request.auth.uid in workshopData(workshopId).memberUids);
+    }
+
+    // Backward-compatible workshop role check:
+    // - Workshop ownerId always holds implicit ADMIN privileges (supports legacy workshops without memberRoles).
+    // - Other members resolve their role from the workshop's memberRoles map ({ uid: 'ADMIN'|'RECEPTIONIST'|'MECHANIC'|'MEMBER' }).
+    function hasWorkshopRoleFromData(wsData, allowedRoles) {
+      return isSignedIn() && (
+        wsData.ownerId == request.auth.uid ||
+        (
+          'memberRoles' in wsData &&
+          wsData.memberRoles is map &&
+          request.auth.uid in wsData.memberRoles &&
+          wsData.memberRoles[request.auth.uid] in allowedRoles
+        )
+      );
+    }
+
+    function hasWorkshopRole(workshopId, allowedRoles) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/workshops/$(workshopId)) &&
+        hasWorkshopRoleFromData(workshopData(workshopId), allowedRoles);
+    }
+
+    function isValidMemberRolesOnCreate(data) {
+      return 'memberRoles' in data &&
+        data.memberRoles is map &&
+        data.memberRoles.size() == 1 &&
+        data.ownerId in data.memberRoles &&
+        data.memberRoles[data.ownerId] == 'ADMIN';
+    }
+
+    function isValidMemberRolesMap(data) {
+      return !('memberRoles' in data) || (
+        data.memberRoles is map &&
+        data.memberRoles.size() >= 1 &&
+        data.memberRoles.size() <= 25 &&
+        data.memberRoles.values().hasOnly(['ADMIN', 'RECEPTIONIST', 'MECHANIC', 'MEMBER']) &&
+        (!(data.ownerId in data.memberRoles) || data.memberRoles[data.ownerId] == 'ADMIN')
+      );
     }
 
     function isValidString(val, minLen, maxLen) {
@@ -82,6 +125,7 @@ service cloud.firestore {
         isValidString(data.joinCode, 4, 32) &&
         isValidMemberUids(data.memberUids) &&
         (data.ownerId in data.memberUids) &&
+        isValidMemberRolesMap(data) &&
         data.settings is map &&
         data.staff is list && data.staff.size() <= 25 && (data.staff.size() == 0 || data.staff[0] is map) &&
         data.suppliers is list && data.suppliers.size() <= 100 && (data.suppliers.size() == 0 || data.suppliers[0] is map) &&
@@ -191,6 +235,11 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isPaidInvoice(data) {
+      return data.get('paymentStatus', '') == 'PAID' ||
+        (!('paymentStatus' in data) && data.payments is list && data.payments.size() > 0);
+    }
+
     function isValidInvoice(data) {
       return isValidString(data.ownerId, 1, 128) &&
         isValidMemberUids(data.memberUids) &&
@@ -212,6 +261,7 @@ service cloud.firestore {
         isValidNumber(data.igstAmount) && data.igstAmount >= 0 &&
         isValidNumber(data.grandTotal) && data.grandTotal >= 0 &&
         data.payments is list && data.payments.size() <= 50 && (data.payments.size() == 0 || data.payments[0] is map) &&
+        (!('paymentStatus' in data) || data.paymentStatus in ['UNPAID', 'PARTIALLY_PAID', 'PAID']) &&
         isOptionalString(data, 'notes', 500) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -228,6 +278,12 @@ service cloud.firestore {
         data.read is bool &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    // --- COLLECTION 0: GLOBAL ADMINS (Managed via Firebase Admin SDK / Console only) ---
+    match /admins/{adminId} {
+      allow get: if isOwner(adminId) && isValidId(adminId);
+      allow list, create, update, delete: if false;
     }
 
     // --- COLLECTION 1: PRIVATE USER PROFILES ---
@@ -263,10 +319,12 @@ service cloud.firestore {
         isValidId(workshopId) &&
         incoming().ownerId == request.auth.uid &&
         incoming().joinCode == workshopId &&
+        isValidString(incoming().joinCode, 8, 32) &&
         (request.auth.uid in incoming().memberUids) &&
-        incoming().keys().hasAll(['ownerId', 'workshopName', 'joinCode', 'memberUids', 'settings', 'staff', 'suppliers', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['ownerId', 'workshopName', 'joinCode', 'memberUids', 'settings', 'staff', 'suppliers', 'createdAt', 'updatedAt']) &&
-        isValidWorkshop(incoming());
+        incoming().keys().hasAll(['ownerId', 'workshopName', 'joinCode', 'memberUids', 'memberRoles', 'settings', 'staff', 'suppliers', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'workshopName', 'joinCode', 'memberUids', 'memberRoles', 'settings', 'staff', 'suppliers', 'createdAt', 'updatedAt']) &&
+        isValidWorkshop(incoming()) &&
+        isValidMemberRolesOnCreate(incoming());
 
       allow update: if isSignedIn() &&
         isValidId(workshopId) &&
@@ -274,15 +332,33 @@ service cloud.firestore {
         incoming().ownerId == existing().ownerId &&
         incoming().joinCode == existing().joinCode &&
         incoming().createdAt == existing().createdAt && (
-          // Action 1: Admin escape hatch or existing workshop member updates workshop settings/staff/suppliers
-          ((isAdmin() || request.auth.uid in existing().memberUids) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['workshopName', 'settings', 'staff', 'suppliers', 'memberUids', 'updatedAt'])) ||
-          // Action 2: New stakeholder joins workshop using exact workshopId/joinCode (adds ONLY their own UID)
+          // Action 1: Global admin or workshop ADMIN updates workshop settings/staff/suppliers/roles/members
+          ((isAdmin() || hasWorkshopRoleFromData(existing(), ['ADMIN'])) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['workshopName', 'settings', 'staff', 'suppliers', 'memberUids', 'memberRoles', 'updatedAt']) &&
+            (!('memberRoles' in existing()) || 'memberRoles' in incoming()) &&
+            (!('memberRoles' in incoming()) || incoming().memberRoles.get(existing().ownerId, '') == 'ADMIN')) ||
+          // Action 2: New stakeholder joins workshop using exact workshopId/joinCode (adds ONLY their own UID as least-privilege MEMBER)
           (!(request.auth.uid in existing().memberUids) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
             incoming().memberUids.size() == existing().memberUids.size() + 1 &&
             (request.auth.uid in incoming().memberUids) &&
-            incoming().memberUids.hasAll(existing().memberUids))
+            incoming().memberUids.hasAll(existing().memberUids) &&
+            (
+              // Standard join with memberRoles map (prevents role escalation)
+              (incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberRoles', 'updatedAt']) &&
+                'memberRoles' in incoming() &&
+                incoming().memberRoles is map &&
+                incoming().memberRoles.get(request.auth.uid, '') == 'MEMBER' &&
+                (
+                  ('memberRoles' in existing() &&
+                    incoming().memberRoles.diff(existing().memberRoles).affectedKeys().hasOnly([request.auth.uid])) ||
+                  (!('memberRoles' in existing()) &&
+                    incoming().memberRoles.size() == 1 &&
+                    request.auth.uid in incoming().memberRoles)
+                )) ||
+              // Backward-compatible join for legacy workshops without memberRoles
+              (!('memberRoles' in existing()) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+            ))
         );
 
       allow delete: if isSignedIn() && isValidId(workshopId) && (existing().ownerId == request.auth.uid || isAdmin());
@@ -363,7 +439,9 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedMechanicId', 'complaintNotes', 'inspectionNotes', 'requireBeforeAfterPhotos', 'mechanicSubmittedCompletion', 'adminApprovedCompletion', 'photos', 'estimates', 'timeline', 'cancellationReason', 'cancelledByName', 'cancelledAt', 'memberUids', 'updatedAt']))
           );
 
-        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(jobId) && (isWorkshopMember(workshopId) || isAdmin());
+        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(jobId) && (
+          isAdmin() || (hasWorkshopRole(workshopId, ['ADMIN']) && existing().status != 'CANCELLED')
+        );
       }
 
       // --- SUBCOLLECTION: INVENTORY ---
@@ -415,7 +493,9 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['partId', 'partCode', 'quantityIssued', 'quantityUsed', 'quantityReturned', 'unitSellingPrice', 'unitPurchasePrice', 'status', 'approvedByName', 'issuedAt', 'notes', 'customPart', 'memberUids', 'updatedAt']))
           );
 
-        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(requestId) && (isWorkshopMember(workshopId) || isAdmin());
+        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(requestId) && (
+          isAdmin() || hasWorkshopRole(workshopId, ['ADMIN'])
+        );
       }
 
       // --- SUBCOLLECTION: STOCK MOVEMENTS ---
@@ -431,14 +511,8 @@ service cloud.firestore {
           isValidStockMovement(incoming()) &&
           isWorkshopMember(workshopId);
 
-        allow update: if isSignedIn() && isValidId(workshopId) && isValidId(movementId) &&
-          isValidStockMovement(incoming()) &&
-          incoming().ownerId == existing().ownerId &&
-          incoming().createdAt == existing().createdAt &&
-          (isAdmin() || isWorkshopMember(workshopId)) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
-
-        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(movementId) && (isWorkshopMember(workshopId) || isAdmin());
+        // Append-only audit ledger: stock movements cannot be edited or deleted once recorded.
+        allow update, delete: if false;
       }
 
       // --- SUBCOLLECTION: INVOICES ---
@@ -450,7 +524,7 @@ service cloud.firestore {
           incoming().ownerId == request.auth.uid &&
           (request.auth.uid in incoming().memberUids) &&
           incoming().keys().hasAll(['ownerId', 'memberUids', 'jobId', 'customerId', 'vehicleId', 'createdAtMillis', 'labourItems', 'partItems', 'additionalCharges', 'additionalChargesTaxable', 'discount', 'gstEnabled', 'gstType', 'gstPercent', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'grandTotal', 'payments', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['ownerId', 'memberUids', 'jobId', 'customerId', 'vehicleId', 'createdAtMillis', 'labourItems', 'partItems', 'additionalCharges', 'additionalChargesTaxable', 'discount', 'gstEnabled', 'gstType', 'gstPercent', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'grandTotal', 'payments', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'memberUids', 'jobId', 'customerId', 'vehicleId', 'createdAtMillis', 'labourItems', 'partItems', 'additionalCharges', 'additionalChargesTaxable', 'discount', 'gstEnabled', 'gstType', 'gstPercent', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'grandTotal', 'payments', 'paymentStatus', 'notes', 'createdAt', 'updatedAt']) &&
           isValidInvoice(incoming()) &&
           isWorkshopMember(workshopId);
 
@@ -460,9 +534,11 @@ service cloud.firestore {
           incoming().jobId == existing().jobId &&
           incoming().createdAt == existing().createdAt &&
           (isAdmin() || isWorkshopMember(workshopId)) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['labourItems', 'partItems', 'additionalCharges', 'additionalChargesTaxable', 'discount', 'gstEnabled', 'gstType', 'gstPercent', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'grandTotal', 'payments', 'notes', 'memberUids', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['labourItems', 'partItems', 'additionalCharges', 'additionalChargesTaxable', 'discount', 'gstEnabled', 'gstType', 'gstPercent', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'grandTotal', 'payments', 'paymentStatus', 'notes', 'memberUids', 'updatedAt']);
 
-        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(invoiceId) && (isWorkshopMember(workshopId) || isAdmin());
+        allow delete: if isSignedIn() && isValidId(workshopId) && isValidId(invoiceId) && (
+          isAdmin() || (hasWorkshopRole(workshopId, ['ADMIN']) && !isPaidInvoice(existing()))
+        );
       }
 
       // --- SUBCOLLECTION: NOTIFICATIONS ---

@@ -1,9 +1,9 @@
 package com.example.data
 
 import android.util.Log
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import org.json.JSONArray
+import com.example.BuildConfig
+import com.google.firebase.FirebaseException
+import com.google.firebase.firestore.FirebaseFirestoreException
 import org.json.JSONObject
 
 enum class OperationType(val value: String) {
@@ -20,35 +20,31 @@ fun handleFirestoreError(
     operationType: OperationType,
     path: String?
 ): String {
-    val auth = Firebase.auth
-    val user = auth.currentUser
+    val firestoreException = generateSequence(exception) { it.cause }
+        .filterIsInstance<FirebaseFirestoreException>()
+        .firstOrNull()
+    val firebaseException = generateSequence(exception) { it.cause }
+        .filterIsInstance<FirebaseException>()
+        .firstOrNull()
 
-    val providerInfo = JSONArray().apply {
-        user?.providerData?.forEach { provider ->
-            put(JSONObject().apply {
-                put("providerId", provider.providerId)
-                put("displayName", provider.displayName ?: JSONObject.NULL)
-                put("email", provider.email ?: JSONObject.NULL)
-                put("photoUrl", provider.photoUrl?.toString() ?: JSONObject.NULL)
-            })
-        }
-    }
+    val errorType = exception::class.java.simpleName.ifBlank { "Exception" }
+    val errorCode = firestoreException?.code?.name
+        ?: firebaseException?.let { it::class.java.simpleName }
+        ?: "UNKNOWN"
 
     val errInfo = JSONObject().apply {
-        put("error", exception.message ?: exception.toString())
         put("operationType", operationType.value)
-        put("path", path ?: JSONObject.NULL)
-        put("authInfo", JSONObject().apply {
-            put("userId", user?.uid ?: JSONObject.NULL)
-            put("email", user?.email ?: JSONObject.NULL)
-            put("emailVerified", user?.isEmailVerified ?: false)
-            put("isAnonymous", user?.isAnonymous ?: false)
-            put("tenantId", user?.tenantId ?: JSONObject.NULL)
-            put("providerInfo", providerInfo)
-        })
+        put("errorType", errorType)
+        put("errorCode", errorCode)
     }
 
     val jsonString = errInfo.toString()
-    Log.e("FirestoreError", jsonString, exception)
+    if (BuildConfig.DEBUG) {
+        val debugPath = path?.take(128).orEmpty()
+        val debugMessage = exception.message.orEmpty().take(200)
+        Log.e("FirestoreError", "$jsonString | path=$debugPath | detail=$debugMessage")
+    } else {
+        Log.e("FirestoreError", jsonString)
+    }
     return jsonString
 }

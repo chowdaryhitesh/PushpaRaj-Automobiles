@@ -311,6 +311,7 @@ class WorkshopDomainUnitTest {
             state = afterIssue,
             requestId = reqId,
             returnQuantity = 1,
+            actorRole = UserRole.MECHANIC,
             actorName = "Suresh Kumar",
             now = 5000L
         )
@@ -351,5 +352,179 @@ class WorkshopDomainUnitTest {
         assertEquals(JobStatus.READY_FOR_DELIVERY, readyState.jobs.first().status)
         assertTrue(readyState.jobs.first().adminApprovedCompletion)
         assertTrue(readyState.notifications.any { it.targetRole == UserRole.RECEPTIONIST && it.jobId == "JOB-1001" })
+    }
+
+    @Test
+    fun formatInrHandlesRoundingEdgeCasesAndGrouping() {
+        assertEquals("₹11.00", WorkshopCalculations.formatInr(10.999, showDecimals = true))
+        assertEquals("₹11", WorkshopCalculations.formatInr(10.999, showDecimals = false))
+        assertEquals("₹1,000.00", WorkshopCalculations.formatInr(999.995, showDecimals = true))
+        assertEquals("₹0", WorkshopCalculations.formatInr(0.0, showDecimals = false))
+        assertEquals("₹0.00", WorkshopCalculations.formatInr(0.0, showDecimals = true))
+        assertEquals("₹0.00", WorkshopCalculations.formatInr(-0.001, showDecimals = true))
+        assertEquals("₹1,23,456.78", WorkshopCalculations.formatInr(123456.78, showDecimals = true))
+        assertEquals("-₹12,345.50", WorkshopCalculations.formatInr(-12345.5, showDecimals = true))
+    }
+
+    @Test
+    fun postGstToleranceAndProportionalDiscountCalculationsAreAccurate() {
+        // Approved post-GST baseline: ₹5,000 + 10% tolerance = ₹5,500 max permitted.
+        // Adding ₹480 pre-GST with 18% GST yields +₹566.40 post-GST -> ₹5,566.40 (exceeds cap).
+        val baseLabour = listOf(LabourItem("L1", "Base Service", 1.0, 5000.0, taxApplicable = false))
+        val withExcessExtra = baseLabour + LabourItem("L2", "Extra Taxable Work", 1.0, 480.0, taxApplicable = true)
+        val excessCalc = WorkshopCalculations.calculateTaxAndTotals(
+            labourItems = withExcessExtra,
+            partItems = emptyList(),
+            additionalCharges = 0.0,
+            additionalChargesTaxable = true,
+            discount = 0.0,
+            gstEnabled = true,
+            gstType = GstType.CGST_SGST,
+            gstPercent = 18.0
+        )
+        val excessCheck = WorkshopCalculations.checkAdditionalCostTolerance(
+            approvedAmount = 5000.0,
+            tolerancePercent = 10.0,
+            proposedAmount = excessCalc.grandTotal
+        )
+        assertEquals(5566.40, excessCalc.grandTotal, 0.01)
+        assertTrue(excessCheck.isExceeded)
+        assertEquals(66.40, excessCheck.excessAmount, 0.01)
+
+        // Adding ₹400 pre-GST with 18% GST yields +₹472.00 post-GST -> ₹5,472.00 (within cap).
+        val withAllowedExtra = baseLabour + LabourItem("L2", "Minor Taxable Work", 1.0, 400.0, taxApplicable = true)
+        val allowedCalc = WorkshopCalculations.calculateTaxAndTotals(
+            labourItems = withAllowedExtra,
+            partItems = emptyList(),
+            additionalCharges = 0.0,
+            additionalChargesTaxable = true,
+            discount = 0.0,
+            gstEnabled = true,
+            gstType = GstType.CGST_SGST,
+            gstPercent = 18.0
+        )
+        val allowedCheck = WorkshopCalculations.checkAdditionalCostTolerance(
+            approvedAmount = 5000.0,
+            tolerancePercent = 10.0,
+            proposedAmount = allowedCalc.grandTotal
+        )
+        assertEquals(5472.00, allowedCalc.grandTotal, 0.01)
+        assertFalse(allowedCheck.isExceeded)
+
+        // Proportional discount split: ₹1,000 taxable + ₹1,000 non-taxable, ₹200 discount => ₹900 taxable.
+        val discCalc = WorkshopCalculations.calculateTaxAndTotals(
+            labourItems = listOf(
+                LabourItem("L1", "Taxable Labour", 1.0, 1000.0, taxApplicable = true),
+                LabourItem("L2", "Non-taxable Fee", 1.0, 1000.0, taxApplicable = false)
+            ),
+            partItems = emptyList(),
+            additionalCharges = 0.0,
+            additionalChargesTaxable = true,
+            discount = 200.0,
+            gstEnabled = true,
+            gstType = GstType.IGST,
+            gstPercent = 18.0
+        )
+        assertEquals(900.0, discCalc.taxableAmount, 0.01)
+        assertEquals(900.0, discCalc.nonTaxableAmount, 0.01)
+        assertEquals(162.0, discCalc.igstAmount, 0.01)
+        assertEquals(1962.0, discCalc.grandTotal, 0.01)
+    }
+
+    @Test
+    fun businessOverviewCalculatesRevenueOutstandingCogsAndGrossProfitFromRealInvoices() {
+        val cal = java.util.Calendar.getInstance()
+        cal.set(2026, java.util.Calendar.JUNE, 15, 12, 0, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        val now = cal.timeInMillis
+
+        val sameMonthEarlier = (cal.clone() as java.util.Calendar).apply {
+            add(java.util.Calendar.DAY_OF_MONTH, -5)
+        }.timeInMillis
+        val previousMonth = (cal.clone() as java.util.Calendar).apply {
+            add(java.util.Calendar.MONTH, -1)
+        }.timeInMillis
+
+        val inv1 = Invoice(
+            id = "INV-1",
+            jobId = "JOB-1",
+            createdAt = now,
+            labourItems = listOf(LabourItem("L1", "Service", 1.0, 2000.0, true)),
+            partItems = listOf(EstimatePartItem("P1", "PRT-1", "Oil", 2, 1000.0, unitPurchasePrice = 600.0, taxApplicable = true)),
+            taxableAmount = 4000.0,
+            cgstAmount = 360.0,
+            sgstAmount = 360.0,
+            igstAmount = 0.0,
+            grandTotal = 4720.0,
+            payments = listOf(
+                PaymentEntry("PAY-1", 2000.0, PaymentMethod.UPI, now, "Admin"),
+                PaymentEntry("PAY-2", 1000.0, PaymentMethod.CASH, sameMonthEarlier, "Admin")
+            )
+        )
+        val inv2 = Invoice(
+            id = "INV-2",
+            jobId = "JOB-2",
+            createdAt = previousMonth,
+            labourItems = listOf(LabourItem("L2", "Repair", 1.0, 1000.0, false)),
+            partItems = listOf(EstimatePartItem("P2", "PRT-2", "Filter", 1, 500.0, unitPurchasePrice = 300.0, taxApplicable = false)),
+            gstEnabled = false,
+            taxableAmount = 0.0,
+            cgstAmount = 0.0,
+            sgstAmount = 0.0,
+            igstAmount = 0.0,
+            grandTotal = 1500.0,
+            payments = listOf(
+                PaymentEntry("PAY-3", 1500.0, PaymentMethod.CARD, previousMonth, "Admin")
+            )
+        )
+
+        val state = WorkshopSeedData.createInitialState(now).copy(invoices = listOf(inv1, inv2))
+        val overview = WorkshopCalculations.calculateBusinessOverview(state, nowMillis = now)
+
+        assertEquals(2000.0, overview.todaysRevenue, 0.01)
+        assertEquals(3000.0, overview.monthlyRevenue, 0.01)
+        assertEquals(1720.0, overview.outstandingPayments, 0.01)
+        assertEquals(1500.0, overview.sparePartsPurchaseCost, 0.01)
+        // Total billed = 4720 + 1500 = 6220; COGS = 1200 + 300 = 1500; Gross = 4720
+        assertEquals(4720.0, overview.estimatedGrossProfit, 0.01)
+    }
+
+    @Test
+    fun returnUnusedPartEnforcesRoleAndQuantityGuards() {
+        val part = InventoryPart("PRT-1", "Brake Pad", "BP-1", "Brakes", 700.0, 1100.0, 5, 2, "", "Direct")
+        val state = stateWithApprovedJob().copy(inventory = listOf(part))
+        val requested = (WorkshopWorkflowEngine.requestInventoryPart(state, "JOB-1001", "PRT-1", 2, "", "Tech", 2000L) as WorkflowTransitionResult.Success).newState
+        val reqId = requested.partRequests.first().id
+
+        // Cannot return before part is issued
+        assertTrue(
+            WorkshopWorkflowEngine.returnUnusedPart(requested, reqId, 1, UserRole.ADMIN, "Admin", 2500L)
+                is WorkflowTransitionResult.Blocked
+        )
+
+        val issued = (WorkshopWorkflowEngine.issuePartRequest(requested, reqId, UserRole.ADMIN, "Admin", 3000L) as WorkflowTransitionResult.Success).newState
+
+        // Null / unauthorized role blocked
+        assertTrue(
+            WorkshopWorkflowEngine.returnUnusedPart(issued, reqId, 1, null, "Unknown", 3500L)
+                is WorkflowTransitionResult.Blocked
+        )
+
+        // Excess return quantity blocked
+        assertTrue(
+            WorkshopWorkflowEngine.returnUnusedPart(issued, reqId, 3, UserRole.MECHANIC, "Tech", 3500L)
+                is WorkflowTransitionResult.Blocked
+        )
+        assertTrue(
+            WorkshopWorkflowEngine.returnUnusedPart(issued, reqId, 0, UserRole.RECEPTIONIST, "Desk", 3500L)
+                is WorkflowTransitionResult.Blocked
+        )
+
+        // Authorized staff role (ADMIN, RECEPTIONIST, MECHANIC) can return valid quantity
+        val ret = WorkshopWorkflowEngine.returnUnusedPart(issued, reqId, 1, UserRole.RECEPTIONIST, "Desk", 4000L)
+        assertTrue(ret is WorkflowTransitionResult.Success)
+        val afterRet = (ret as WorkflowTransitionResult.Success).newState
+        assertEquals(4, afterRet.inventory.first().availableStock)
+        assertEquals(1, afterRet.partRequests.first().quantityReturned)
     }
 }

@@ -540,9 +540,13 @@ object WorkshopWorkflowEngine {
         state: WorkshopState,
         requestId: String,
         returnQuantity: Int,
+        actorRole: UserRole?,
         actorName: String,
         now: Long = System.currentTimeMillis()
     ): WorkflowTransitionResult {
+        if (actorRole !in setOf(UserRole.ADMIN, UserRole.RECEPTIONIST, UserRole.MECHANIC)) {
+            return WorkflowTransitionResult.Blocked("Action blocked: Authorized workshop staff role required to return unused parts.")
+        }
         val req = state.partRequests.find { it.id == requestId }
             ?: return WorkflowTransitionResult.Blocked("Request not found.")
         if (req.status != PartRequestStatus.ISSUED) {
@@ -620,6 +624,9 @@ object WorkshopWorkflowEngine {
         if (!job.hasCustomerApproval) {
             return WorkflowTransitionResult.Blocked("Customer approval on the latest estimate is required before approving completion.")
         }
+        // Note: requireBeforeAfterPhotos is strictly enforced when mechanics submit completion
+        // (WorkshopViewModel.submitMechanicCompletion). Admin direct QC override intentionally remains
+        // permitted here to preserve existing WorkshopDomainUnitTest expectations and operational overrides.
 
         val subtitle = if (job.mechanicSubmittedCompletion) {
             "QC verified • Vehicle Ready for Delivery"

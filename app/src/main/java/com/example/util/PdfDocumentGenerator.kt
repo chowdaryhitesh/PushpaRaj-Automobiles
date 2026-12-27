@@ -28,6 +28,7 @@ import com.example.data.WorkshopSettings
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.Locale
 
 object PdfDocumentGenerator {
 
@@ -573,6 +574,6 @@ object PdfDocumentGenerator {
     }
 
     private fun formatQty(v: Double): String {
-        return if (v % 1.0 == 0.0) v.toInt().toString() else String.format("%.1f", v)
+        return if (v % 1.0 == 0.0) v.toInt().toString() else String.format(Locale.ENGLISH, "%.1f", v)
     }
 }

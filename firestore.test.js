@@ -12,7 +12,7 @@ const ADMIN_UID = "admin_uid_001";
 const RECEP_UID = "recep_uid_002";
 const MECH_UID = "mech_uid_003";
 const OUTSIDER_UID = "outsider_uid_999";
-const WORKSHOP_ID = "PRA-4821";
+const WORKSHOP_ID = "PRA-48219ABC";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -27,13 +27,20 @@ function futureDate(offsetMs = 60000) {
   return new Date(Date.now() + offsetMs);
 }
 
-function validWorkshopPayload(ownerId = ADMIN_UID, members = [ADMIN_UID]) {
+function validWorkshopPayload(
+  ownerId = ADMIN_UID,
+  members = [ADMIN_UID],
+  joinCode = WORKSHOP_ID,
+  memberRoles = null
+) {
   const ts = pastDate(5000);
+  const roles = memberRoles || { [ownerId]: "ADMIN" };
   return {
     ownerId,
     workshopName: "PushpaRaj Automobiles",
-    joinCode: WORKSHOP_ID,
+    joinCode,
     memberUids: members,
+    memberRoles: roles,
     settings: {
       workshopName: "PushpaRaj Automobiles",
       gstEnabled: true,
@@ -46,13 +53,16 @@ function validWorkshopPayload(ownerId = ADMIN_UID, members = [ADMIN_UID]) {
   };
 }
 
-async function seedWorkshop(members = [ADMIN_UID, RECEP_UID, MECH_UID]) {
+async function seedWorkshop(
+  members = [ADMIN_UID, RECEP_UID, MECH_UID],
+  memberRoles = { [ADMIN_UID]: "ADMIN", [RECEP_UID]: "MEMBER", [MECH_UID]: "MEMBER" }
+) {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx
       .firestore()
       .collection("workshops")
       .doc(WORKSHOP_ID)
-      .set(validWorkshopPayload(ADMIN_UID, members));
+      .set(validWorkshopPayload(ADMIN_UID, members, WORKSHOP_ID, memberRoles));
   });
 }
 
@@ -158,6 +168,14 @@ test("Workshop creation, secure member join action, and scoped list queries", as
   const recepDb = testEnv.authenticatedContext(RECEP_UID).firestore();
   const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
 
+  // Short joinCode (< 8 chars) rejected on create
+  await assertFails(
+    adminDb
+      .collection("workshops")
+      .doc("PRA-1")
+      .set(validWorkshopPayload(ADMIN_UID, [ADMIN_UID], "PRA-1"))
+  );
+
   // Admin creates workshop
   await assertSucceeds(
     adminDb
@@ -176,11 +194,35 @@ test("Workshop creation, secure member join action, and scoped list queries", as
   await assertFails(adminDb.collection("workshops").get());
   await assertFails(outsiderDb.collection("workshops").doc(WORKSHOP_ID).get());
 
-  // Receptionist joins using exact workshopId adding ONLY own UID
+  // Receptionist joins using exact workshopId adding ONLY own UID with least-privilege MEMBER role
   await assertSucceeds(
     recepDb.collection("workshops").doc(WORKSHOP_ID).update({
       memberUids: [ADMIN_UID, RECEP_UID],
+      [`memberRoles.${RECEP_UID}`]: "MEMBER",
       updatedAt: pastDate(1000),
+    })
+  );
+
+  // Non-ADMIN member cannot escalate themselves or alter settings/staff/suppliers
+  await assertFails(
+    recepDb.collection("workshops").doc(WORKSHOP_ID).update({
+      workshopName: "Renamed By Member",
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertFails(
+    recepDb.collection("workshops").doc(WORKSHOP_ID).update({
+      [`memberRoles.${RECEP_UID}`]: "ADMIN",
+      updatedAt: pastDate(750),
+    })
+  );
+
+  // Outsider cannot escalate role to ADMIN during join
+  await assertFails(
+    outsiderDb.collection("workshops").doc(WORKSHOP_ID).update({
+      memberUids: [ADMIN_UID, RECEP_UID, OUTSIDER_UID],
+      [`memberRoles.${OUTSIDER_UID}`]: "ADMIN",
+      updatedAt: pastDate(600),
     })
   );
 
@@ -188,6 +230,7 @@ test("Workshop creation, secure member join action, and scoped list queries", as
   await assertFails(
     outsiderDb.collection("workshops").doc(WORKSHOP_ID).update({
       memberUids: [ADMIN_UID, RECEP_UID, OUTSIDER_UID],
+      [`memberRoles.${OUTSIDER_UID}`]: "MEMBER",
       workshopName: "Hacked Garage",
       updatedAt: pastDate(500),
     })
@@ -197,22 +240,56 @@ test("Workshop creation, secure member join action, and scoped list queries", as
   await assertFails(
     outsiderDb.collection("workshops").doc(WORKSHOP_ID).update({
       memberUids: [ADMIN_UID, RECEP_UID, MECH_UID],
+      [`memberRoles.${MECH_UID}`]: "MEMBER",
       updatedAt: pastDate(500),
     })
   );
 });
 
-test("Email spoofing without email_verified does not grant Admin privileges", async () => {
-  await seedWorkshop([ADMIN_UID]);
-  const spoofedAdminDb = testEnv
+test("Global admin requires custom claim { admin: true } or /admins/{uid}; email and claim spoofing denied", async () => {
+  await seedWorkshop([ADMIN_UID], { [ADMIN_UID]: "ADMIN" });
+
+  // Verified email alone must NEVER grant global admin privileges
+  const spoofedEmailDb = testEnv
     .authenticatedContext(OUTSIDER_UID, {
-      email: "chowdaryhitesh8@gmail.com",
-      email_verified: false,
+      email: "spoofed@example.com",
+      email_verified: true,
     })
     .firestore();
-
   await assertFails(
-    spoofedAdminDb.collection("workshops").doc(WORKSHOP_ID).get()
+    spoofedEmailDb.collection("workshops").doc(WORKSHOP_ID).get()
+  );
+
+  // String/false admin claim spoofing must be denied
+  const spoofedStringClaimDb = testEnv
+    .authenticatedContext(OUTSIDER_UID, { admin: "true" })
+    .firestore();
+  await assertFails(
+    spoofedStringClaimDb.collection("workshops").doc(WORKSHOP_ID).get()
+  );
+
+  const falseClaimDb = testEnv
+    .authenticatedContext(OUTSIDER_UID, { admin: false })
+    .firestore();
+  await assertFails(
+    falseClaimDb.collection("workshops").doc(WORKSHOP_ID).get()
+  );
+
+  // Genuine custom claim { admin: true } grants global admin access
+  const globalAdminDb = testEnv
+    .authenticatedContext("global_admin_uid", { admin: true })
+    .firestore();
+  await assertSucceeds(
+    globalAdminDb.collection("workshops").doc(WORKSHOP_ID).get()
+  );
+  // Clients cannot self-create /admins/{uid} documents
+  await assertFails(
+    testEnv
+      .authenticatedContext(OUTSIDER_UID)
+      .firestore()
+      .collection("admins")
+      .doc(OUTSIDER_UID)
+      .set({ enabled: true })
   );
 });
 
@@ -367,5 +444,161 @@ test("Workshop members can create, query, and update jobs, parts, and invoices; 
         status: "REPAIR_IN_PROGRESS",
         updatedAt: pastDate(500),
       })
+  );
+
+  // Non-ADMIN member cannot delete part requests or jobs
+  await assertFails(
+    mechDb
+      .collection("workshops")
+      .doc(WORKSHOP_ID)
+      .collection("part_requests")
+      .doc("PRQ-1001")
+      .delete()
+  );
+  await assertFails(
+    adminDb
+      .collection("workshops")
+      .doc(WORKSHOP_ID)
+      .collection("jobs")
+      .doc("JOB-1001")
+      .delete()
+  );
+
+  // Global admin can delete CANCELLED job; workshop ADMIN can delete part_request
+  const globalAdminDb = testEnv
+    .authenticatedContext("global_admin_uid", { admin: true })
+    .firestore();
+  await assertSucceeds(
+    adminDb
+      .collection("workshops")
+      .doc(WORKSHOP_ID)
+      .collection("part_requests")
+      .doc("PRQ-1001")
+      .delete()
+  );
+  await assertSucceeds(
+    globalAdminDb
+      .collection("workshops")
+      .doc(WORKSHOP_ID)
+      .collection("jobs")
+      .doc("JOB-1001")
+      .delete()
+  );
+});
+
+test("Stock movements are append-only and invoice deletes respect ADMIN and PAID guards", async () => {
+  const members = [ADMIN_UID, MECH_UID];
+  await seedWorkshop(members, { [ADMIN_UID]: "ADMIN", [MECH_UID]: "MEMBER" });
+
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const mechDb = testEnv.authenticatedContext(MECH_UID).firestore();
+  const globalAdminDb = testEnv
+    .authenticatedContext("global_admin_uid", { admin: true })
+    .firestore();
+  const created = pastDate(5000);
+
+  // Create stock movement
+  const movRef = adminDb
+    .collection("workshops")
+    .doc(WORKSHOP_ID)
+    .collection("stock_movements")
+    .doc("SM-1001");
+  await assertSucceeds(
+    movRef.set({
+      ownerId: ADMIN_UID,
+      memberUids: members,
+      partId: "PRT-1",
+      partName: "Engine Oil",
+      type: "PURCHASE",
+      quantityDelta: 5,
+      note: "Opening stock",
+      timestamp: Date.now() - 5000,
+      actorName: "Admin",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Even workshop ADMIN and global admin cannot update or delete stock_movements
+  await assertFails(
+    adminDb
+      .collection("workshops")
+      .doc(WORKSHOP_ID)
+      .collection("stock_movements")
+      .doc("SM-1001")
+      .update({ quantityDelta: 99, updatedAt: pastDate(1000) })
+  );
+  await assertFails(
+    globalAdminDb
+      .collection("workshops")
+      .doc(WORKSHOP_ID)
+      .collection("stock_movements")
+      .doc("SM-1001")
+      .delete()
+  );
+
+  // Create UNPAID and PAID invoices
+  const baseInvoice = (status, payments) => ({
+    ownerId: ADMIN_UID,
+    memberUids: members,
+    jobId: "JOB-1002",
+    customerId: "CUS-1",
+    vehicleId: "VEH-1",
+    createdAtMillis: Date.now() - 4000,
+    labourItems: [],
+    partItems: [],
+    additionalCharges: 0,
+    additionalChargesTaxable: true,
+    discount: 0,
+    gstEnabled: false,
+    gstType: "CGST_SGST",
+    gstPercent: 0,
+    taxableAmount: 1000,
+    cgstAmount: 0,
+    sgstAmount: 0,
+    igstAmount: 0,
+    grandTotal: 1000,
+    payments,
+    paymentStatus: status,
+    createdAt: created,
+    updatedAt: created,
+  });
+
+  const unpaidRef = adminDb
+    .collection("workshops")
+    .doc(WORKSHOP_ID)
+    .collection("invoices")
+    .doc("INV-UNPAID");
+  const paidRef = adminDb
+    .collection("workshops")
+    .doc(WORKSHOP_ID)
+    .collection("invoices")
+    .doc("INV-PAID");
+
+  await assertSucceeds(unpaidRef.set(baseInvoice("UNPAID", [])));
+  await assertSucceeds(
+    paidRef.set(baseInvoice("PAID", [{ id: "PAY-1", amount: 1000, method: "CASH", dateMillis: Date.now() - 3000, recordedByName: "Admin", referenceNote: "", advance: false }]))
+  );
+
+  // MEMBER cannot delete unpaid invoice
+  await assertFails(
+    mechDb
+      .collection("workshops")
+      .doc(WORKSHOP_ID)
+      .collection("invoices")
+      .doc("INV-UNPAID")
+      .delete()
+  );
+  // Workshop ADMIN can delete UNPAID invoice, but cannot delete PAID invoice
+  await assertSucceeds(unpaidRef.delete());
+  await assertFails(paidRef.delete());
+  // Global admin can override deletion of PAID invoice
+  await assertSucceeds(
+    globalAdminDb
+      .collection("workshops")
+      .doc(WORKSHOP_ID)
+      .collection("invoices")
+      .doc("INV-PAID")
+      .delete()
   );
 });

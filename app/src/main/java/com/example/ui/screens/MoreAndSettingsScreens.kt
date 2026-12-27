@@ -49,6 +49,8 @@ fun MoreMenuScreen(
 ) {
     val context = LocalContext.current
     val unread = state.notifications.count { it.targetRole == currentUser.role && !it.isRead }
+    var showResetConfirmDialog by remember { mutableStateOf(false) }
+    var confirmResetChecked by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -185,7 +187,8 @@ fun MoreMenuScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(currentUser.name, style = MaterialTheme.typography.titleLarge, color = DeepNavy)
                             Text(currentUser.role.displayName, style = MaterialTheme.typography.bodySmall, color = MutedSteelBlue)
-                            Text("PIN: ${currentUser.pin} • ${currentUser.phone}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = SlateMuted)
+                            val phoneSuffix = currentUser.phone.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                            Text("PIN configured$phoneSuffix", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = SlateMuted)
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -288,8 +291,12 @@ fun MoreMenuScreen(
                         MoreMenuRow(
                             icon = Icons.Default.RestartAlt,
                             title = "Clear All Workshop Cloud Data",
-                            subtitle = "Wipe all jobs, customers, inventory & invoices across all synced devices",
-                            onClick = onResetDemo,
+                            subtitle = "Wipe operational records across synced devices (audit logs retained)",
+                            isDestructive = true,
+                            onClick = {
+                                confirmResetChecked = false
+                                showResetConfirmDialog = true
+                            },
                             testTag = "more_reset_demo"
                         )
                     }
@@ -313,6 +320,76 @@ fun MoreMenuScreen(
                 }
             }
         }
+    }
+
+    if (showResetConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirmDialog = false },
+            containerColor = PureWhite,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = null,
+                    tint = SoftRed
+                )
+            },
+            title = {
+                Text(
+                    text = "Clear All Workshop Cloud Data?",
+                    color = SoftRed,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "This permanently deletes all customers, vehicles, jobs, inventory items, part requests, invoices, and notifications across every synced device for this workshop. Append-only stock movement audit logs are retained.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CharcoalText
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { confirmResetChecked = !confirmResetChecked }
+                    ) {
+                        Checkbox(
+                            checked = confirmResetChecked,
+                            onCheckedChange = { confirmResetChecked = it },
+                            colors = CheckboxDefaults.colors(checkedColor = SoftRed)
+                        )
+                        Text(
+                            text = "I understand this action cannot be undone",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CharcoalText
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetConfirmDialog = false
+                        confirmResetChecked = false
+                        onResetDemo()
+                    },
+                    enabled = confirmResetChecked,
+                    colors = ButtonDefaults.buttonColors(containerColor = SoftRed)
+                ) {
+                    Text("Clear All Data")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showResetConfirmDialog = false
+                        confirmResetChecked = false
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
@@ -722,7 +799,7 @@ fun SettingsScreen(
                                         Text(acc.name, style = MaterialTheme.typography.titleSmall, color = CharcoalText)
                                         Text(acc.role.displayName, style = MaterialTheme.typography.bodySmall, color = SlateSecondary)
                                     }
-                                    StatusPill("PIN ${acc.pin}", DeepNavy, MutedBlueSoft)
+                                    StatusPill("PIN ••••", DeepNavy, MutedBlueSoft)
                                 }
                             }
                         }
