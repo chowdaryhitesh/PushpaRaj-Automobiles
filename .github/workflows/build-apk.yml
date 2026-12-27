@@ -88,7 +88,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk PushpaRaj-Automobiles.apk
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PushpaRaj-Automobiles-APK
           path: PushpaRaj-Automobiles.apk
@@ -96,7 +96,7 @@ jobs:
 
       - name: Upload Lint report artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-lint-report
           path: app/build/reports/lint-results-debug.*
