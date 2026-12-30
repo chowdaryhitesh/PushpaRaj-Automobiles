@@ -314,9 +314,7 @@ private fun WorkshopWorkspaceScreen(
     if (activeUser == null) {
         PinLoginScreen(
             workshopName = "${state.settings.workshopName} • ${syncMeta.joinCode}",
-            staffAccounts = state.staff,
-            onPinEntered = { pin -> viewModel.loginWithPin(pin) != null },
-            onSelectStaff = { staff -> viewModel.switchToStaff(staff.id) }
+            onPinEntered = { pin -> viewModel.loginWithPin(pin) != null }
         )
         return
     }
@@ -485,8 +483,7 @@ private fun WorkshopWorkspaceScreen(
                             selectedTabId = "inventory"
                         },
                         onOpenNotifications = { pushOverlay(OverlayRoute.Notifications) },
-                        onOpenInvoices = { pushOverlay(OverlayRoute.Invoices) },
-                        onSwitchStaffClick = { staffId -> viewModel.switchToStaff(staffId) }
+                        onOpenInvoices = { pushOverlay(OverlayRoute.Invoices) }
                     )
 
                     "new_job" -> WalkInNewJobScreen(
@@ -550,7 +547,6 @@ private fun WorkshopWorkspaceScreen(
                             else pushOverlay(OverlayRoute.Customers)
                         },
                         onOpenSettings = { pushOverlay(OverlayRoute.Settings) },
-                        onSwitchStaff = { staffId -> viewModel.switchToStaff(staffId) },
                         onSwitchWorkshop = onSwitchWorkshop,
                         onResetDemo = { viewModel.resetDemoData() },
                         onLogout = { viewModel.logout() },
