@@ -38,7 +38,6 @@ fun MoreMenuScreen(
     onOpenInvoices: () -> Unit,
     onOpenCustomers: () -> Unit,
     onOpenSettings: () -> Unit,
-    onSwitchRole: (UserRole) -> Unit,
     onResetDemo: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -79,19 +78,6 @@ fun MoreMenuScreen(
                             Text(currentUser.name, style = MaterialTheme.typography.titleLarge, color = DeepNavy)
                             Text(currentUser.role.displayName, style = MaterialTheme.typography.bodySmall, color = MutedSteelBlue)
                             Text("PIN: ${currentUser.pin} • ${currentUser.phone}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = SlateMuted)
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text("Quick Switch Role (Demo)", style = MaterialTheme.typography.labelMedium, color = SlateSecondary)
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        UserRole.entries.forEach { role ->
-                            FilterChip(
-                                selected = currentUser.role == role,
-                                onClick = { onSwitchRole(role) },
-                                label = { Text(role.shortLabel) },
-                                modifier = Modifier.weight(1f)
-                            )
                         }
                     }
                 }

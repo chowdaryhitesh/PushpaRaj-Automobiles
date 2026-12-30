@@ -102,8 +102,7 @@ fun AutoCareAppRoot(
     if (activeUser == null) {
         PinLoginScreen(
             workshopName = state.settings.workshopName,
-            onPinEntered = { pin -> viewModel.loginWithPin(pin) != null },
-            onQuickSwitchRole = { role -> viewModel.switchToRole(role) }
+            onPinEntered = { pin -> viewModel.loginWithPin(pin) != null }
         )
         return
     }
@@ -272,8 +271,7 @@ fun AutoCareAppRoot(
                             selectedTabId = "inventory"
                         },
                         onOpenNotifications = { pushOverlay(OverlayRoute.Notifications) },
-                        onOpenInvoices = { pushOverlay(OverlayRoute.Invoices) },
-                        onSwitchRoleClick = { role -> viewModel.switchToRole(role) }
+                        onOpenInvoices = { pushOverlay(OverlayRoute.Invoices) }
                     )
 
                     "new_job" -> WalkInNewJobScreen(
@@ -335,7 +333,6 @@ fun AutoCareAppRoot(
                             else pushOverlay(OverlayRoute.Customers)
                         },
                         onOpenSettings = { pushOverlay(OverlayRoute.Settings) },
-                        onSwitchRole = { role -> viewModel.switchToRole(role) },
                         onResetDemo = { viewModel.resetDemoData() },
                         onLogout = { viewModel.logout() }
                     )

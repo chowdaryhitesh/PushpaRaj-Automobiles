@@ -36,18 +36,16 @@ fun RoleDashboardScreen(
     onOpenInventoryLowStock: () -> Unit,
     onOpenPartRequests: () -> Unit,
     onOpenNotifications: () -> Unit,
-    onOpenInvoices: () -> Unit,
-    onSwitchRoleClick: (UserRole) -> Unit
+    onOpenInvoices: () -> Unit
 ) {
     val unreadNotifs = state.notifications.count { it.targetRole == currentUser.role && !it.isRead }
-    var showRoleSwitcher by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(CanvasBackground)
     ) {
-        // Premium Top Bar with Employee Identity + Quick Role Switch + Notifications
+        // Premium Top Bar with Employee Identity + Notifications
         Surface(
             color = PureWhite,
             modifier = Modifier.fillMaxWidth()
@@ -90,20 +88,6 @@ fun RoleDashboardScreen(
                             )
                         }
                     }
-                    OutlinedButton(
-                        onClick = { showRoleSwitcher = true },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, BorderHairline),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .height(36.dp)
-                            .testTag("switch_role_button")
-                    ) {
-                        Icon(Icons.Default.SwapHoriz, contentDescription = "Switch role", modifier = Modifier.size(16.dp), tint = DeepNavy)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Role", style = MaterialTheme.typography.labelMedium, color = DeepNavy)
-                    }
-                    Spacer(Modifier.width(4.dp))
                     IconButton(
                         onClick = onOpenNotifications,
                         modifier = Modifier.testTag("dashboard_notifications_btn")
@@ -155,61 +139,6 @@ fun RoleDashboardScreen(
                 onOpenJobsFiltered = onOpenJobsFiltered
             )
         }
-    }
-
-    if (showRoleSwitcher) {
-        AlertDialog(
-            onDismissRequest = { showRoleSwitcher = false },
-            containerColor = PureWhite,
-            title = { Text("Switch Demo Role", style = MaterialTheme.typography.titleLarge, color = DeepNavy) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Instantly explore permissions and workflows across all three workshop roles.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateSecondary
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    UserRole.entries.forEach { role ->
-                        val active = role == currentUser.role
-                        val samplePin = when (role) {
-                            UserRole.ADMIN -> "1234"
-                            UserRole.RECEPTIONIST -> "2345"
-                            UserRole.MECHANIC -> "3456"
-                        }
-                        Surface(
-                            color = if (active) MutedBlueSoft else SubtleSurface,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, if (active) DeepNavy else BorderHairline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onSwitchRoleClick(role)
-                                    showRoleSwitcher = false
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column {
-                                    Text(role.displayName, style = MaterialTheme.typography.titleMedium, color = DeepNavy)
-                                    Text("Demo PIN: $samplePin", style = MaterialTheme.typography.bodySmall, color = SlateSecondary)
-                                }
-                                if (active) {
-                                    StatusPill("Active", DeepNavy, PureWhite)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showRoleSwitcher = false }) { Text("Close") }
-            }
-        )
     }
 }
 

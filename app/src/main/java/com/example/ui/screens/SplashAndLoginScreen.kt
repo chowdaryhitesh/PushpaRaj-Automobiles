@@ -15,9 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
-import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,7 +29,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.UserRole
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 
@@ -94,8 +90,7 @@ fun SplashScreen(
 @Composable
 fun PinLoginScreen(
     workshopName: String,
-    onPinEntered: (String) -> Boolean,
-    onQuickSwitchRole: (UserRole) -> Unit
+    onPinEntered: (String) -> Boolean
 ) {
     var pin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -254,91 +249,7 @@ fun PinLoginScreen(
                 }
             }
 
-            Spacer(Modifier.height(26.dp))
-
-            // Quick Demo Role Switcher Card
-            Surface(
-                color = PureWhite,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, BorderHairline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Quick Demo Role Access",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = DeepNavy
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Tap any role to experience the client prototype immediately, or enter its PIN above.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateSecondary
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DemoRoleChip(
-                            title = "Admin",
-                            pin = "1234",
-                            icon = Icons.Default.AdminPanelSettings,
-                            onClick = { onQuickSwitchRole(UserRole.ADMIN) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("quick_role_admin")
-                        )
-                        DemoRoleChip(
-                            title = "Reception",
-                            pin = "2345",
-                            icon = Icons.Default.SupportAgent,
-                            onClick = { onQuickSwitchRole(UserRole.RECEPTIONIST) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("quick_role_receptionist")
-                        )
-                        DemoRoleChip(
-                            title = "Mechanic",
-                            pin = "3456",
-                            icon = Icons.Default.Build,
-                            onClick = { onQuickSwitchRole(UserRole.MECHANIC) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("quick_role_mechanic")
-                        )
-                    }
-                }
-            }
             Spacer(Modifier.height(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun DemoRoleChip(
-    title: String,
-    pin: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = SubtleSurface,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, BorderHairline),
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(icon, contentDescription = title, tint = DeepNavy, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.height(4.dp))
-            Text(title, style = MaterialTheme.typography.labelMedium, color = CharcoalText, fontWeight = FontWeight.SemiBold)
-            Text("PIN $pin", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = MutedSteelBlue)
         }
     }
 }
