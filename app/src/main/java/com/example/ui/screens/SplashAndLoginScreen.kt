@@ -15,9 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
-import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,12 +26,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.StaffAccount
-import com.example.data.UserRole
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 
@@ -96,20 +90,10 @@ fun SplashScreen(
 @Composable
 fun PinLoginScreen(
     workshopName: String,
-    staffAccounts: List<StaffAccount>,
-    onPinEntered: (String) -> Boolean,
-    onSelectStaff: (StaffAccount) -> Unit
+    onPinEntered: (String) -> Boolean
 ) {
     var pin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    val activeStaff = remember(staffAccounts) { staffAccounts.filter { it.active } }
-    val managementStaff = remember(activeStaff) {
-        activeStaff.filter { it.role == UserRole.ADMIN || it.role == UserRole.RECEPTIONIST }
-    }
-    val mechanicStaff = remember(activeStaff) {
-        activeStaff.filter { it.role == UserRole.MECHANIC }
-    }
 
     fun appendDigit(d: String) {
         if (pin.length >= 4) return
@@ -119,7 +103,7 @@ fun PinLoginScreen(
         if (updated.length == 4) {
             val ok = onPinEntered(updated)
             if (!ok) {
-                errorMsg = "Invalid staff PIN. Enter any active staff PIN or tap a login card below."
+                errorMsg = "Invalid staff PIN. Please try again."
                 pin = ""
             }
         }
@@ -271,145 +255,8 @@ fun PinLoginScreen(
                     }
                 }
 
-                Spacer(Modifier.height(22.dp))
-
-                // Organized Staff Logins Card (1 Admin, 1 Receptionist, 3 Mechanics)
-                Surface(
-                    color = PureWhite,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, BorderHairline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Workshop Staff Logins",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = DeepNavy,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "${activeStaff.count { it.role == UserRole.ADMIN }} Admin • ${activeStaff.count { it.role == UserRole.RECEPTIONIST }} Receptionist • ${mechanicStaff.size} Mechanics",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateSecondary
-                        )
-
-                        if (managementStaff.isNotEmpty()) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = "ADMIN & FRONT DESK",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SlateMuted,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                managementStaff.forEach { staff ->
-                                    StaffLoginTile(
-                                        staff = staff,
-                                        onClick = { onSelectStaff(staff) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("quick_staff_${staff.id}")
-                                    )
-                                }
-                            }
-                        }
-
-                        if (mechanicStaff.isNotEmpty()) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = "MECHANICS (${mechanicStaff.size})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SlateMuted,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            mechanicStaff.chunked(3).forEach { chunk ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    chunk.forEach { staff ->
-                                        StaffLoginTile(
-                                            staff = staff,
-                                            onClick = { onSelectStaff(staff) },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("quick_staff_${staff.id}")
-                                        )
-                                    }
-                                    repeat(3 - chunk.size) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
                 Spacer(Modifier.height(16.dp))
             }
-        }
-    }
-}
-
-@Composable
-private fun StaffLoginTile(
-    staff: StaffAccount,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val icon = when (staff.role) {
-        UserRole.ADMIN -> Icons.Default.AdminPanelSettings
-        UserRole.RECEPTIONIST -> Icons.Default.SupportAgent
-        UserRole.MECHANIC -> Icons.Default.Build
-    }
-    val accentBg = when (staff.role) {
-        UserRole.ADMIN -> MutedBlueSoft
-        UserRole.RECEPTIONIST -> SoftTealBg
-        UserRole.MECHANIC -> SubtleSurface
-    }
-    val iconTint = when (staff.role) {
-        UserRole.ADMIN -> DeepNavy
-        UserRole.RECEPTIONIST -> SoftTeal
-        UserRole.MECHANIC -> MutedSteelBlue
-    }
-
-    Surface(
-        color = accentBg,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, BorderHairline),
-        modifier = modifier
-            .defaultMinSize(minHeight = 76.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(icon, contentDescription = staff.name, tint = iconTint, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = staff.name,
-                style = MaterialTheme.typography.labelMedium,
-                color = CharcoalText,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = staff.role.shortLabel,
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                color = MutedSteelBlue
-            )
         }
     }
 }

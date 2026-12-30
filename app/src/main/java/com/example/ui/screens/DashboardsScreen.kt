@@ -36,18 +36,16 @@ fun RoleDashboardScreen(
     onOpenInventoryLowStock: () -> Unit,
     onOpenPartRequests: () -> Unit,
     onOpenNotifications: () -> Unit,
-    onOpenInvoices: () -> Unit,
-    onSwitchStaffClick: (String) -> Unit
+    onOpenInvoices: () -> Unit
 ) {
     val unreadNotifs = state.notifications.count { it.targetRole == currentUser.role && !it.isRead }
-    var showRoleSwitcher by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(CanvasBackground)
     ) {
-        // Premium Top Bar with Employee Identity + Quick Role Switch + Notifications
+        // Premium Top Bar with Employee Identity + Notifications
         Surface(
             color = PureWhite,
             modifier = Modifier.fillMaxWidth()
@@ -90,20 +88,6 @@ fun RoleDashboardScreen(
                             )
                         }
                     }
-                    OutlinedButton(
-                        onClick = { showRoleSwitcher = true },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, BorderHairline),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .height(36.dp)
-                            .testTag("switch_role_button")
-                    ) {
-                        Icon(Icons.Default.SwapHoriz, contentDescription = "Switch role", modifier = Modifier.size(16.dp), tint = DeepNavy)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Role", style = MaterialTheme.typography.labelMedium, color = DeepNavy)
-                    }
-                    Spacer(Modifier.width(4.dp))
                     IconButton(
                         onClick = onOpenNotifications,
                         modifier = Modifier.testTag("dashboard_notifications_btn")
@@ -155,78 +139,6 @@ fun RoleDashboardScreen(
                 onOpenJobsFiltered = onOpenJobsFiltered
             )
         }
-    }
-
-    if (showRoleSwitcher) {
-        val activeStaff = state.staff.filter { it.active }
-        AlertDialog(
-            onDismissRequest = { showRoleSwitcher = false },
-            containerColor = PureWhite,
-            title = { Text("Switch Staff Login", style = MaterialTheme.typography.titleLarge, color = DeepNavy) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Switch between Admin, Receptionist, or any of the 3 Mechanics.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateSecondary
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    activeStaff.forEach { staff ->
-                        val active = staff.id == currentUser.id
-                        val assignedCount = if (staff.role == UserRole.MECHANIC) {
-                            state.jobs.count {
-                                it.assignedMechanicId == staff.id &&
-                                    it.status != JobStatus.DELIVERED &&
-                                    it.status != JobStatus.CANCELLED
-                            }
-                        } else null
-                        Surface(
-                            color = if (active) MutedBlueSoft else SubtleSurface,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, if (active) DeepNavy else BorderHairline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onSwitchStaffClick(staff.id)
-                                    showRoleSwitcher = false
-                                }
-                                .testTag("switch_staff_${staff.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(staff.name, style = MaterialTheme.typography.titleSmall, color = DeepNavy)
-                                    Text(
-                                        buildString {
-                                            append(staff.role.shortLabel)
-                                            append(" • PIN ")
-                                            append(staff.pin)
-                                            if (assignedCount != null) {
-                                                append(" • ")
-                                                append(assignedCount)
-                                                append(" active job(s)")
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SlateSecondary
-                                    )
-                                }
-                                if (active) {
-                                    StatusPill("Active", DeepNavy, PureWhite)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showRoleSwitcher = false }) { Text("Close") }
-            }
-        )
     }
 }
 

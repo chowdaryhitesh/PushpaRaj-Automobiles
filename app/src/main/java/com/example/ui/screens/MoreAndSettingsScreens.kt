@@ -40,7 +40,6 @@ fun MoreMenuScreen(
     onOpenInvoices: () -> Unit,
     onOpenCustomers: () -> Unit,
     onOpenSettings: () -> Unit,
-    onSwitchStaff: (String) -> Unit,
     onSwitchWorkshop: () -> Unit,
     onResetDemo: () -> Unit,
     onLogout: () -> Unit,
@@ -189,46 +188,6 @@ fun MoreMenuScreen(
                             Text(currentUser.role.displayName, style = MaterialTheme.typography.bodySmall, color = MutedSteelBlue)
                             val phoneSuffix = currentUser.phone.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
                             Text("PIN configured$phoneSuffix", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = SlateMuted)
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text("Quick Switch Staff Login (On This Device)", style = MaterialTheme.typography.labelMedium, color = SlateSecondary)
-                    Spacer(Modifier.height(8.dp))
-                    val activeStaff = state.staff.filter { it.active }
-                    val mgmt = activeStaff.filter { it.role != UserRole.MECHANIC }
-                    val mechs = activeStaff.filter { it.role == UserRole.MECHANIC }
-                    if (mgmt.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            mgmt.forEach { acc ->
-                                FilterChip(
-                                    selected = currentUser.id == acc.id,
-                                    onClick = { onSwitchStaff(acc.id) },
-                                    label = { Text(acc.name, maxLines = 1) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                    if (mechs.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        mechs.chunked(3).forEach { chunk ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                chunk.forEach { acc ->
-                                    FilterChip(
-                                        selected = currentUser.id == acc.id,
-                                        onClick = { onSwitchStaff(acc.id) },
-                                        label = { Text(acc.name, maxLines = 1) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                repeat(3 - chunk.size) { Spacer(Modifier.weight(1f)) }
-                            }
                         }
                     }
                 }

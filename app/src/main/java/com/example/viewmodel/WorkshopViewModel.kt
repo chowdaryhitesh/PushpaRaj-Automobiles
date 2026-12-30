@@ -254,7 +254,7 @@ class WorkshopViewModel(
     private fun actorName(): String = _currentUser.value?.name ?: "Staff"
     private fun actorRole(): UserRole? = _currentUser.value?.role
 
-    // --- Authentication & Role Switching ---
+    // --- Authentication ---
 
     fun loginWithPin(pin: String): StaffAccount? {
         val match = _state.value.staff.firstOrNull { it.active && it.pin == pin.trim() }
@@ -262,22 +262,6 @@ class WorkshopViewModel(
             _currentUser.value = match
         }
         return match
-    }
-
-    fun switchToStaff(staffId: String) {
-        val match = _state.value.staff.firstOrNull { it.active && it.id == staffId }
-        if (match != null) {
-            _currentUser.value = match
-            emitSuccess("Switched to ${match.name} (${match.role.shortLabel})")
-        }
-    }
-
-    fun switchToRole(role: UserRole) {
-        val match = _state.value.staff.firstOrNull { it.active && it.role == role }
-        if (match != null) {
-            _currentUser.value = match
-            emitSuccess("Switched to ${match.name} (${role.shortLabel})")
-        }
     }
 
     fun logout() {
